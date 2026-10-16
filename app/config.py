@@ -18,6 +18,7 @@ The module-level ``settings`` singleton (created at import time via
 uses, e.g. ``from app.config import settings``.
 """
 from typing import Optional, Dict, Any
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import os
 import requests
@@ -94,6 +95,63 @@ class Settings(BaseSettings):
 
     # Local File Configuration
     LOCAL_CONFIG_FILE: Optional[str] = os.getenv("LOCAL_CONFIG_FILE")
+
+    # --- SI (natural-language search) ---------------------------------------
+    # Opt-in per environment: unset means disabled. ``SI_ENABLED=false`` is a
+    # hard override that wins over the database kill switch.
+    SI_ENABLED: bool = False
+    SI_PROVIDER: str = "openai"  # "openai" | "fake"
+    SI_MODEL: str = "gpt-4o-mini"
+    SI_API_KEY: SecretStr = SecretStr("")
+    SI_BASE_URL: str = "https://api.openai.com/v1"
+    SI_LLM_TIMEOUT_S: float = 8.0
+    SI_LLM_MAX_CONCURRENCY: int = 4
+    SI_LLM_MAX_OUTPUT_TOKENS: int = 400
+    SI_PRICE_IN_PER_MTOK: float = 0.15   # USD per 1M input tokens
+    SI_PRICE_OUT_PER_MTOK: float = 0.60  # USD per 1M output tokens
+    SI_PROMPT_VERSION: str = "nl2filter_v1"
+
+    # Runtime limits: defaults here, overridable at runtime via /admin/si/limits.
+    SI_RATE_LIMIT_PER_MIN: int = 10
+    SI_GLOBAL_RATE_LIMIT_PER_MIN: int = 120
+    SI_MAX_QUERY_LENGTH: int = 300
+    SI_DAILY_TOKEN_BUDGET: int = 1_000_000
+    SI_DAILY_COST_BUDGET_USD: float = 5.0
+    SI_MONTHLY_TOKEN_BUDGET: int = 20_000_000
+    SI_MONTHLY_COST_BUDGET_USD: float = 100.0
+    SI_BREAKER_ERROR_RATE_PCT: float = 50.0
+    SI_BREAKER_WINDOW_MINUTES: int = 5
+    SI_BREAKER_MIN_SAMPLES: int = 20
+    SI_BREAKER_RATE_ANOMALY_RPM: int = 600
+    SI_BREAKER_TRIP_ON_BUDGET: bool = True
+
+    SI_CONTROL_CACHE_TTL_S: float = 5.0
+    SI_LOG_RETENTION_DAYS: int = 90
+    SI_MONGO_URI: str = ""   # empty: reuse the main connection
+    SI_DB_NAME: str = ""     # empty: use DB_NAME
+    SI_TRUSTED_PROXY_HOPS: int = 0  # reverse-proxy hops allowed to set X-Forwarded-For
+    IP_HASH_SALT: SecretStr = SecretStr("")  # required for SI to run
+
+    # --- Admin API (/admin/si) ----------------------------------------------
+    # ADMIN_KEYS: comma-separated ``name=<sha256 hex of the key>`` pairs.
+    ADMIN_KEYS: SecretStr = SecretStr("")
+    ADMIN_ALLOWED_CIDRS: str = ""  # comma-separated; empty means no IP restriction
+    ADMIN_RATE_LIMIT_PER_MIN: int = 60
+    ADMIN_MAX_FAILED_AUTH: int = 5
+    ADMIN_LOCKOUT_MINUTES: int = 15
+
+    @field_validator("SI_ENABLED", "SI_BREAKER_TRIP_ON_BUDGET", mode="before")
+    @classmethod
+    def _parse_bool_fail_safe(cls, value, info):
+        """Parse booleans leniently; garbage means the safe value, never a crash."""
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off", ""):
+            return False
+        return info.field_name == "SI_BREAKER_TRIP_ON_BUDGET"
         
     def show_config_source(self):
         """Log and return the human-readable source of the active configuration.
@@ -115,7 +173,7 @@ class Settings(BaseSettings):
         logger.info("Current configuration values:")
         for key, value in self.__dict__.items():
             # Mask password fields if hide_secrets is True
-            if hide_secrets and "password" in key.lower():
+            if hide_secrets and any(w in key.lower() for w in ("password", "api_key", "salt", "admin_keys", "secret")):
                 logger.info(f"  {key}: ********")
             else:
                 logger.info(f"  {key}: {value}")
