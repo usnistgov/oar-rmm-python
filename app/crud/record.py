@@ -335,6 +335,61 @@ class RecordCRUD(BaseCRUD):
             limit = processed.get("limit") or 0
             sort_spec = processed.get("sort") or []
 
+            return self.run_query(
+                query, projection, skip, limit, sort_spec,
+                searchphrase=kwargs.get("searchphrase", ""),
+                topic_tag=kwargs.get("topic.tag", ""),
+                products=products_param,
+                external=external_param,
+                start_time=start_time,
+            )
+
+        except (KeyWordNotFoundException, IllegalArgumentException, InternalServerException):
+            raise
+        except Exception as e:
+            logger.error(f"Record search failed: {e}")
+            raise InternalServerException(f"Failed to search records: {str(e)}")
+
+    def run_query(
+        self,
+        query: dict,
+        projection: dict,
+        skip: int = 0,
+        limit: int = 0,
+        sort_spec: list = None,
+        searchphrase: str = "",
+        topic_tag: str = "",
+        products=None,
+        external=None,
+        start_time: float = None,
+    ) -> dict:
+        """Execute an already-built MongoDB ``query`` and shape the search response.
+
+        This is the second half of :meth:`search`, split out so other callers
+        (e.g. the structured natural-language search) return exactly the same
+        envelope: deduplicated page, facet counts and metrics.
+
+        Args:
+            query: A ready MongoDB filter (callers are responsible for its safety).
+            projection: Projection document for the page (must exclude ``_id``).
+            skip: Documents to skip.
+            limit: Page size (0 means no limit).
+            sort_spec: ``[(field, direction), ...]`` or empty.
+            searchphrase: Free-text phrase used to scope external-product counts.
+            topic_tag: ``topic.tag`` filter used to scope external-product counts.
+            products: Raw ``products`` selector (see :func:`_parse_product_selection`).
+            external: Raw ``external`` master switch ("false" suppresses external counts).
+            start_time: ``time.time()`` at request start, for the metrics block.
+
+        Returns:
+            dict: Same shape as :meth:`search`.
+
+        Raises:
+            InternalServerException: If the aggregation fails.
+        """
+        start_time = start_time or time.time()
+        sort_spec = sort_spec or []
+        try:
             # The data page runs as its OWN aggregation (a streamed cursor).
             # Keeping it out of $facet is essential: $facet buffers every matched
             # document into a single result doc, which exceeds MongoDB's 16MB
@@ -481,11 +536,11 @@ class RecordCRUD(BaseCRUD):
             # predicate the external corpora cannot satisfy, so a topic filter
             # yields 0 (bucket omitted) rather than leaking the topic value into
             # the external free-text search.
-            selected_products = _parse_product_selection(products_param, external_param)
+            selected_products = _parse_product_selection(products, external)
             if selected_products:
                 ext_query = _external_query(
-                    kwargs.get("searchphrase", ""),
-                    kwargs.get("topic.tag", ""),
+                    searchphrase,
+                    topic_tag,
                 )
                 for product_key, col_name, label in _EXTERNAL_PRODUCTS:
                     if product_key not in selected_products:
