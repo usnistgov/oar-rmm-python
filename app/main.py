@@ -27,8 +27,9 @@ from fastapi.openapi.utils import get_openapi
 from contextlib import asynccontextmanager
 from pathlib import Path
 from app.database import connect_db, create_collection_indexes
-from app.routers import paper, record, field, code, patent, api, releaseset, taxonomy, usagemetrics, version, facets
+from app.routers import paper, record, field, code, patent, api, releaseset, taxonomy, usagemetrics, version, facets, nl_search
 from app.config import settings
+from app.si import store as si_store
 from app.middleware.metrics_middleware import MetricsMiddleware
 from app.middleware.exceptions import (
     RMMException, ResourceNotFoundException, KeyWordNotFoundException, 
@@ -70,6 +71,10 @@ async def lifespan(app: FastAPI):
     setup_logging()
     # Startup
     startup_event()
+    try:
+        si_store.ensure_indexes()
+    except Exception as exc:
+        logger.warning(f"SI index setup skipped: {type(exc).__name__}")
     yield
     logger.info("NIST Resource Metadata Management API shutting down...")
 
@@ -235,6 +240,7 @@ if settings.CORS_ORIGINS:
 app.include_router(field.router) 
 app.include_router(record.router)
 app.include_router(facets.router)
+app.include_router(nl_search.router)
 app.include_router(paper.router) 
 app.include_router(code.router)
 app.include_router(patent.router)

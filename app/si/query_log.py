@@ -41,6 +41,17 @@ def truncate(text: Optional[str], limit: int) -> Optional[str]:
     return None if text is None else text[:limit]
 
 
+def redact_deep(value: Any) -> Any:
+    """Apply :func:`redact` to every string inside nested dicts/lists."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, list):
+        return [redact_deep(v) for v in value]
+    if isinstance(value, dict):
+        return {k: redact_deep(v) for k, v in value.items()}
+    return value
+
+
 def build_doc(max_query_length: int, **fields: Any) -> Dict[str, Any]:
     """Assemble a log document: all spec fields present, text fields redacted and truncated."""
     unknown = set(fields) - set(FIELDS)
@@ -51,6 +62,7 @@ def build_doc(max_query_length: int, **fields: Any) -> Dict[str, Any]:
     doc["user_agent"] = truncate(doc["user_agent"], USER_AGENT_MAX)
     doc["query_text"] = truncate(redact(doc["query_text"]), max_query_length)
     doc["raw_llm_output"] = truncate(redact(doc["raw_llm_output"]), RAW_OUTPUT_MAX)
+    doc["generated_filter"] = redact_deep(doc["generated_filter"])
     errors: List[str] = doc["validation_errors"] or []
     doc["validation_errors"] = [redact(e)[:200] for e in errors[:ERROR_MAX]]
     for counter in ("tokens_in", "tokens_out", "result_count"):
