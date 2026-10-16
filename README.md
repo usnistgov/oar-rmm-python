@@ -14,6 +14,7 @@ A Python-based implementation of the NIST Resource Metadata Management service, 
   - [Local File Configuration](#local-file-configuration)
 - [Running the Application](#running-the-application)
 - [API Endpoints](#api-endpoints)
+- [Natural-language search (SI)](#natural-language-search-si)
 - [Development](#development)
 - [Testing](#testing)
 
@@ -52,6 +53,7 @@ The service uses MongoDB for data storage and offers a flexible configuration sy
 │   ├── crud/               # CRUD operations for each resource type
 │   ├── middleware/         # Request processing and metrics middleware
 │   ├── routers/            # API route definitions
+│   ├── si/                 # Natural-language search (SI)
 │   └── scripts/            # Utility scripts for data population
 ├── db/                     # Database files and fixtures
 ├── docs/                   # Documentation
@@ -194,8 +196,35 @@ The application provides the following main endpoints:
 - `/fields` - Metadata field definitions
 - `/versions` - Version information
 - `/releasesets` - Release set information
+- `/search/nl` - Natural-language search (opt-in, see below)
 
 For full API documentation, navigate to docs when the application is running.
+
+## Natural-language search (SI)
+
+`POST /search/nl` accepts plain English (`{"query": "...", "page": 1, "size": 10}`),
+has an LLM translate it into a structured filter, validates that filter against
+an allow-list, and runs a safe MongoDB query. The response is the normal search
+response plus `nl2filter: {fallback, interpretation}`. Any problem (switched
+off, rate limited, over budget, LLM error, invalid output, no results) falls
+back to full-text search, reported in `nl2filter.fallback`.
+
+SI is off unless `SI_ENABLED=true` (and `IP_HASH_SALT` is set). It has a shared
+kill switch, an automatic circuit breaker, per-request logging and Prometheus
+metrics, and a private admin API at `/admin/si` that must also be blocked at
+the reverse proxy.
+
+Emergency disable: `POST /admin/si/disable` with `{"reason": "..."}`, or set
+`SI_ENABLED=false`.
+
+Full documentation (architecture, settings, admin routes with curl examples,
+privacy/retention, abuse runbook): [docs/natural-language-search.md](docs/natural-language-search.md).
+
+Tests use a deterministic fake provider and never call an LLM:
+
+```bash
+pytest tests/si
+```
 
 ## Development
 
