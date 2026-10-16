@@ -1,0 +1,287 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.main import app
+from app.si import admin_auth, control, query_log, store
+from tests.si.helpers import ADMIN_KEY, OTHER_KEY, SITestCase
+
+ADMIN_ROUTES = [
+    ("GET", "/admin/si/status"), ("POST", "/admin/si/disable"), ("POST", "/admin/si/enable"),
+    ("GET", "/admin/si/stats"), ("GET", "/admin/si/logs"), ("GET", "/admin/si/blocklist"),
+    ("POST", "/admin/si/blocklist"), ("DELETE", "/admin/si/blocklist"),
+    ("GET", "/admin/si/limits"), ("PATCH", "/admin/si/limits"), ("GET", "/admin/si/metrics"),
+]
+H = {"X-Admin-Key": ADMIN_KEY}
+HASH_A = "a" * 32
+HASH_B = "b" * 32
+
+
+class AdminCase(SITestCase):
+    def setUp(self):
+        super().setUp()
+        self.use_settings(
+            ADMIN_KEYS=SecretStr("alice=%s,bob=%s" % (admin_auth.hash_key(ADMIN_KEY), admin_auth.hash_key(OTHER_KEY))),
+            ADMIN_ALLOWED_CIDRS="", ADMIN_MAX_FAILED_AUTH=5, ADMIN_LOCKOUT_MINUTES=15,
+            ADMIN_RATE_LIMIT_PER_MIN=60,
+        )
+        patcher = patch("app.si.admin_auth.time.sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = TestClient(app)
+
+    def audit_docs(self):
+        return list(self.db[store.AUDIT].find().sort("timestamp", 1))
+
+
+class TestAuth(AdminCase):
+    def test_valid_key_ok(self):
+        res = self.client.get("/admin/si/status", headers=H)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["enabled"])
+
+    def test_missing_and_wrong_key_identical(self):
+        missing = self.client.get("/admin/si/status")
+        wrong = self.client.get("/admin/si/status", headers={"X-Admin-Key": "nope"})
+        self.assertEqual((missing.status_code, missing.json()), (401, {"detail": "Unauthorized"}))
+        self.assertEqual((wrong.status_code, wrong.json()), (missing.status_code, missing.json()))
+
+    def test_no_keys_configured_every_route_404(self):
+        self.use_settings(ADMIN_KEYS=SecretStr(""))
+        for method, path in ADMIN_ROUTES:
+            res = self.client.request(method, path, headers=H, json={})
+            self.assertEqual(res.status_code, 404, path)
+
+    def test_malformed_key_config_is_ignored_fail_closed(self):
+        self.use_settings(ADMIN_KEYS=SecretStr("alice=plaintext-not-a-hash"))
+        self.assertEqual(self.client.get("/admin/si/status", headers=H).status_code, 404)
+
+    def test_every_route_requires_auth(self):
+        for method, path in ADMIN_ROUTES:
+            res = self.client.request(method, path, json={})
+            self.assertEqual(res.status_code, 401, path)
+
+    def test_failed_attempts_delay_then_lock_out_even_valid_key(self):
+        for _ in range(5):
+            self.assertEqual(self.client.get("/admin/si/status", headers={"X-Admin-Key": "bad"}).status_code, 401)
+        self.assertTrue(self.sleep.called)
+        locked = self.client.get("/admin/si/status", headers=H)
+        self.assertEqual((locked.status_code, locked.json()), (401, {"detail": "Unauthorized"}))
+
+    def test_second_named_key_works_and_is_attributed(self):
+        h2 = {"X-Admin-Key": OTHER_KEY}
+        self.client.post("/admin/si/disable", headers=h2, json={"reason": "by bob"})
+        self.assertEqual(self.audit_docs()[-1]["who"], "bob")
+
+    def test_ip_allow_list(self):
+        self.use_settings(ADMIN_ALLOWED_CIDRS="10.0.0.0/8")
+        self.assertEqual(self.client.get("/admin/si/status", headers=H).status_code, 404)
+
+    def test_ip_allow_list_permits_match(self):
+        self.use_settings(ADMIN_ALLOWED_CIDRS="10.0.0.0/8, testclient")  # invalid entry ignored
+        with patch("app.si.admin_auth.clientip.client_ip", return_value="10.1.2.3"):
+            self.assertEqual(self.client.get("/admin/si/status", headers=H).status_code, 200)
+
+    def test_admin_rate_limit(self):
+        self.use_settings(ADMIN_RATE_LIMIT_PER_MIN=2)
+        codes = [self.client.get("/admin/si/status", headers=H).status_code for _ in range(3)]
+        self.assertEqual(codes, [200, 200, 429])
+
+    def test_backend_failure_fails_closed(self):
+        with patch.object(admin_auth.ratelimit, "count", side_effect=RuntimeError("down")):
+            self.assertEqual(self.client.get("/admin/si/status", headers=H).status_code, 503)
+
+    def test_routes_absent_from_openapi_and_docs(self):
+        for url in ("/openapi.json", "/rmm/openapi.json"):
+            body = self.client.get(url).text
+            self.assertNotIn("/admin", body)
+            self.assertNotIn("X-Admin-Key", body)
+        self.assertNotIn("/admin/si", [getattr(r, "path", "") for r in app.openapi()["paths"]])
+
+    def test_hash_key_matches_shasum(self):
+        self.assertEqual(admin_auth.hash_key("abc"),
+                         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+
+class TestKillSwitchRoutes(AdminCase):
+    def test_disable_requires_reason(self):
+        self.assertEqual(self.client.post("/admin/si/disable", headers=H, json={}).status_code, 400)
+        self.assertEqual(self.client.post("/admin/si/disable", headers=H, json={"reason": ""}).status_code, 400)
+        self.assertTrue(control.is_enabled())
+
+    def test_disable_enable_cycle_with_audit(self):
+        res = self.client.post("/admin/si/disable", headers=H, json={"reason": "cost spike"})
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()["enabled"])
+        self.assertEqual(res.json()["reason"], "cost spike")
+        self.assertEqual(res.json()["changed_by"], "alice")
+        self.assertFalse(self.client.get("/search/nl/status").json()["enabled"])
+
+        res = self.client.post("/admin/si/enable", headers=H)
+        self.assertTrue(res.json()["enabled"])
+        self.assertTrue(self.client.get("/search/nl/status").json()["enabled"])
+
+        entries = self.audit_docs()
+        self.assertEqual([e["action"] for e in entries], ["disable", "enable"])
+        self.assertEqual(entries[0]["who"], "alice")
+        self.assertIn("source_ip", entries[0])
+        self.assertIsNotNone(entries[0]["timestamp"])
+        self.assertEqual(entries[0]["new"]["reason"], "cost spike")
+        self.assertFalse(entries[1]["old"]["enabled"])
+        self.assertTrue(entries[1]["new"]["enabled"])
+
+    def test_enable_after_auto_trip(self):
+        control.trip("llm_error_rate 80%")
+        status = self.client.get("/admin/si/status", headers=H).json()
+        self.assertFalse(status["enabled"])
+        self.assertEqual(status["tripped_by"], "auto")
+        self.assertTrue(status["breaker"]["tripped"])
+        self.assertTrue(self.client.post("/admin/si/enable", headers=H).json()["enabled"])
+
+    def test_enable_notes_env_override(self):
+        self.use_settings(SI_ENABLED=False)
+        res = self.client.post("/admin/si/enable", headers=H).json()
+        self.assertFalse(res["enabled"])
+        self.assertIn("SI_ENABLED", res["note"])
+
+    def test_status_contents(self):
+        data = self.client.get("/admin/si/status", headers=H).json()
+        for key in ("enabled", "reason", "changed_by", "changed_at", "budget", "breaker"):
+            self.assertIn(key, data)
+        self.assertIn("used", data["budget"])
+
+    def test_audit_write_failure_does_not_block_disable(self):
+        with patch("app.si.audit.store") as audit_store:
+            audit_store.col.side_effect = RuntimeError("audit down")
+            res = self.client.post("/admin/si/disable", headers=H, json={"reason": "emergency"})
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(control.is_enabled())
+
+
+class TestLimitsRoutes(AdminCase):
+    def test_get_and_patch_with_audit(self):
+        self.assertIn("rate_limit_per_min", self.client.get("/admin/si/limits", headers=H).json())
+        res = self.client.patch("/admin/si/limits", headers=H, json={"rate_limit_per_min": 4})
+        self.assertEqual(res.json()["rate_limit_per_min"], 4)
+        entry = self.audit_docs()[-1]
+        self.assertEqual(entry["action"], "limits_update")
+        self.assertEqual(entry["new"]["rate_limit_per_min"], 4)
+        self.assertNotEqual(entry["old"]["rate_limit_per_min"], 4)
+
+    def test_bounds_and_unknown_fields_rejected(self):
+        for bad in ({"rate_limit_per_min": 0}, {"max_query_length": 100000}, {"nope": 1}, {}):
+            res = self.client.patch("/admin/si/limits", headers=H, json=bad)
+            self.assertEqual(res.status_code, 400, bad)
+        self.assertEqual(self.audit_docs(), [])
+
+
+class TestBlocklistRoutes(AdminCase):
+    def test_add_list_remove_with_audit(self):
+        res = self.client.post("/admin/si/blocklist", headers=H, json={"client_ip_hash": HASH_A, "reason": "scraper"})
+        self.assertEqual(res.status_code, 200)
+        items = self.client.get("/admin/si/blocklist", headers=H).json()["items"]
+        self.assertEqual([i["client_ip_hash"] for i in items], [HASH_A])
+        self.assertEqual(items[0]["created_by"], "alice")
+        self.assertEqual(self.client.delete("/admin/si/blocklist?client_ip_hash=" + HASH_A, headers=H).status_code, 200)
+        self.assertEqual(self.client.get("/admin/si/blocklist", headers=H).json()["items"], [])
+        self.assertEqual([e["action"] for e in self.audit_docs()], ["blocklist_add", "blocklist_remove"])
+
+    def test_expiry_must_be_future_and_is_stored(self):
+        past = (store.utcnow() - timedelta(hours=1)).isoformat()
+        future = (store.utcnow() + timedelta(hours=1)).isoformat()
+        body = {"client_ip_hash": HASH_A, "reason": "x"}
+        self.assertEqual(self.client.post("/admin/si/blocklist", headers=H, json={**body, "expires_at": past}).status_code, 400)
+        self.assertEqual(self.client.post("/admin/si/blocklist", headers=H, json={**body, "expires_at": future}).status_code, 200)
+        self.assertIsNotNone(self.client.get("/admin/si/blocklist", headers=H).json()["items"][0]["expires_at"])
+
+    def test_invalid_hash_rejected_and_missing_delete_404(self):
+        self.assertEqual(self.client.post("/admin/si/blocklist", headers=H, json={"client_ip_hash": "1.2.3.4", "reason": "x"}).status_code, 400)
+        self.assertEqual(self.client.delete("/admin/si/blocklist?client_ip_hash=" + HASH_B, headers=H).status_code, 404)
+
+    def test_blocklisted_client_is_actually_blocked(self):
+        from app.si.clientip import hash_ip
+        self.client.post("/admin/si/blocklist", headers=H, json={"client_ip_hash": hash_ip("testclient"), "reason": "x"})
+        with patch("app.si.executor.record_crud") as crud:
+            crud.search.return_value = {"ResultCount": 0, "ResultData": [], "PageSize": 10}
+            res = self.client.post("/search/nl", json={"query": "about entropy"})
+        self.assertEqual(res.json()["nl2filter"]["fallback"], "rate_limited")
+
+
+def seed(**fields):
+    base = dict(request_id="r", client_ip_hash=HASH_A, query_text="q", fallback=None,
+                total_latency_ms=100, llm_latency_ms=50, tokens_in=10, tokens_out=5, est_cost_usd=0.001)
+    base.update(fields)
+    query_log.write(query_log.build_doc(300, **base))
+
+
+class TestStatsAndLogs(AdminCase):
+    def test_stats(self):
+        for ms in (10, 20, 30, 40, 1000):
+            seed(total_latency_ms=ms)
+        seed(fallback="rate_limited", blocked_reason="blocklist", client_ip_hash=HASH_B, llm_latency_ms=None)
+        seed(fallback="rate_limited", blocked_reason="blocklist", client_ip_hash=HASH_B, llm_latency_ms=None)
+        seed(fallback="no_results", timestamp=store.utcnow() - timedelta(hours=5))
+        data = self.client.get("/admin/si/stats?window=1h", headers=H).json()
+        self.assertEqual(data["requests"], 7)
+        self.assertEqual(data["fallbacks"], {"none": 5, "rate_limited": 2})
+        self.assertEqual(data["tokens"], {"in": 70, "out": 35})
+        self.assertAlmostEqual(data["est_cost_usd"], 0.007)
+        self.assertEqual(data["top_blocked_clients"], [{"client_ip_hash": HASH_B, "count": 2}])
+        self.assertIsNotNone(data["latency_ms"]["total_p95"])
+        self.assertEqual(self.client.get("/admin/si/stats?window=24h", headers=H).json()["requests"], 8)
+
+    def test_stats_window_validated(self):
+        self.assertEqual(self.client.get("/admin/si/stats?window=30d", headers=H).status_code, 400)
+
+    def test_logs_filters(self):
+        seed(request_id="a", query_text="entropy of mixing")
+        seed(request_id="b", query_text="other", fallback="invalid_json", client_ip_hash=HASH_B)
+        get = lambda qs: self.client.get("/admin/si/logs?" + qs, headers=H).json()["items"]
+        self.assertEqual([i["request_id"] for i in get("fallback=invalid_json")], ["b"])
+        self.assertEqual([i["request_id"] for i in get("fallback=none")], ["a"])
+        self.assertEqual([i["request_id"] for i in get("client_ip_hash=" + HASH_A)], ["a"])
+        self.assertEqual([i["request_id"] for i in get("q=ENTROPY")], ["a"])
+        self.assertEqual(get("q=.*"), [])  # regex metacharacters are escaped
+        future = (store.utcnow() + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
+        self.assertEqual(get("since=" + future), [])
+
+    def test_cursor_pagination_and_max_page_size(self):
+        for i in range(5):
+            seed(request_id="r%d" % i, timestamp=store.utcnow() - timedelta(seconds=10 - i))
+        first = self.client.get("/admin/si/logs?limit=2", headers=H).json()
+        self.assertEqual([i["request_id"] for i in first["items"]], ["r4", "r3"])
+        second = self.client.get("/admin/si/logs?limit=2&cursor=" + first["next_cursor"], headers=H).json()
+        self.assertEqual([i["request_id"] for i in second["items"]], ["r2", "r1"])
+        third = self.client.get("/admin/si/logs?limit=2&cursor=" + second["next_cursor"], headers=H).json()
+        self.assertEqual([i["request_id"] for i in third["items"]], ["r0"])
+        self.assertIsNone(third["next_cursor"])
+        self.assertEqual(self.client.get("/admin/si/logs?limit=1000", headers=H).status_code, 400)
+
+    def test_invalid_cursor(self):
+        self.assertEqual(self.client.get("/admin/si/logs?cursor=garbage", headers=H).status_code, 400)
+
+    def test_logs_never_expose_raw_ip(self):
+        seed()
+        text = self.client.get("/admin/si/logs", headers=H).text
+        self.assertNotIn("testclient", text.replace("user_agent", ""))
+
+
+class TestMetricsRoute(AdminCase):
+    def test_requires_auth_and_exposes_metrics(self):
+        self.assertEqual(self.client.get("/admin/si/metrics").status_code, 401)
+        res = self.client.get("/admin/si/metrics", headers=H)
+        self.assertEqual(res.status_code, 200)
+        for name in ("si_requests_total", "si_llm_latency_seconds", "si_tokens_total", "si_cost_usd_total",
+                     "si_rate_limit_hits_total", "si_blocklist_hits_total", "si_breaker_trips_total",
+                     "si_kill_switch_enabled 1.0"):
+            self.assertIn(name, res.text)
+
+    def test_gauge_reflects_switch(self):
+        control.set_enabled(False, "x", "a")
+        self.assertIn("si_kill_switch_enabled 0.0", self.client.get("/admin/si/metrics", headers=H).text)
+
+    def test_not_served_on_public_paths(self):
+        for path in ("/metrics", "/search/nl/metrics", "/rmm/metrics"):
+            self.assertIn(self.client.get(path).status_code, (404, 405))
