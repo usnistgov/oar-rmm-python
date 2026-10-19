@@ -13,6 +13,7 @@ ADMIN_ROUTES = [
     ("GET", "/admin/si/stats"), ("GET", "/admin/si/logs"), ("GET", "/admin/si/blocklist"),
     ("POST", "/admin/si/blocklist"), ("DELETE", "/admin/si/blocklist"),
     ("GET", "/admin/si/limits"), ("PATCH", "/admin/si/limits"), ("GET", "/admin/si/metrics"),
+    ("GET", "/admin/si/timeseries"), ("GET", "/admin/si/audit"),
 ]
 H = {"X-Admin-Key": ADMIN_KEY}
 HASH_A = "a" * 32
@@ -266,6 +267,44 @@ class TestStatsAndLogs(AdminCase):
         seed()
         text = self.client.get("/admin/si/logs", headers=H).text
         self.assertNotIn("testclient", text.replace("user_agent", ""))
+
+
+class TestTimeseriesAndAudit(AdminCase):
+    def test_timeseries_buckets(self):
+        seed()
+        seed(fallback="rate_limited")
+        seed(timestamp=store.utcnow() - timedelta(hours=3))
+        data = self.client.get("/admin/si/timeseries?window=24h", headers=H).json()
+        self.assertEqual((data["window"], data["step_seconds"], len(data["buckets"])), ("24h", 3600, 24))
+        self.assertEqual(sum(b["requests"] for b in data["buckets"]), 3)
+        self.assertEqual(sum(b["fallbacks"] for b in data["buckets"]), 1)
+        self.assertEqual(data["buckets"][-1]["requests"] >= 2, True)
+
+    def test_timeseries_shapes_and_validation(self):
+        for window, n in (("1h", 12), ("7d", 7)):
+            data = self.client.get("/admin/si/timeseries?window=" + window, headers=H).json()
+            self.assertEqual(len(data["buckets"]), n)
+        self.assertEqual(self.client.get("/admin/si/timeseries?window=1y", headers=H).status_code, 400)
+
+    def test_old_entries_outside_window_ignored(self):
+        seed(timestamp=store.utcnow() - timedelta(days=30))
+        data = self.client.get("/admin/si/timeseries?window=7d", headers=H).json()
+        self.assertEqual(sum(b["requests"] for b in data["buckets"]), 0)
+
+    def test_audit_lists_newest_first(self):
+        self.client.post("/admin/si/disable", headers=H, json={"reason": "first one"})
+        self.client.post("/admin/si/enable", headers=H)
+        items = self.client.get("/admin/si/audit", headers=H).json()["items"]
+        self.assertEqual([i["action"] for i in items], ["enable", "disable"])
+        self.assertEqual(items[0]["who"], "alice")
+        self.assertNotIn("_id", items[0])
+        self.assertEqual(self.client.get("/admin/si/audit?limit=1000", headers=H).status_code, 400)
+
+
+class TestNoStore(AdminCase):
+    def test_api_responses_are_not_cacheable(self):
+        self.assertEqual(self.client.get("/admin/si/status", headers=H).headers["cache-control"], "no-store")
+        self.assertEqual(self.client.get("/admin/si/status").headers["cache-control"], "no-store")
 
 
 class TestMetricsRoute(AdminCase):

@@ -114,6 +114,18 @@ def get_stats(window: str = Query("24h", pattern="^(1h|24h|7d)$")):
     return stats.compute_stats(window)
 
 
+@router.get("/timeseries")
+def get_timeseries(window: str = Query("24h", pattern="^(1h|24h|7d)$")):
+    """Request and fallback counts per bucket, for charts."""
+    return stats.compute_timeseries(window)
+
+
+@router.get("/audit")
+def get_audit(limit: int = Query(50, ge=1, le=stats.MAX_PAGE_SIZE)):
+    """Recent admin actions (who, what, when, old/new values)."""
+    return stats.list_audit(limit)
+
+
 @router.get("/logs")
 def get_logs(
     since: Optional[datetime] = None,

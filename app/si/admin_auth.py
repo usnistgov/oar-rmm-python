@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List
 
-from fastapi import HTTPException, Request, Security
+from fastapi import HTTPException, Request, Response, Security
 from fastapi.security import APIKeyHeader
 
 from app.config import settings
@@ -86,7 +86,7 @@ def _ip_allowed(ip: str) -> bool:
 
 
 def _unauthorized() -> HTTPException:
-    return HTTPException(status_code=401, detail="Unauthorized")
+    return HTTPException(status_code=401, detail="Unauthorized", headers={"Cache-Control": "no-store"})
 
 
 def _match_key(provided: str, keys: Dict[str, str]):
@@ -99,15 +99,33 @@ def _match_key(provided: str, keys: Dict[str, str]):
     return matched
 
 
-def require_admin(request: Request, api_key: str = Security(api_key_header)) -> AdminIdentity:
-    """FastAPI dependency: authenticate an admin request or raise."""
+def _gate(request: Request):
+    """Fail-closed checks shared by the API and the UI shell.
+
+    Returns ``(keys, client_ip)``; raises 404 when no admin key is configured
+    or the client is outside ``ADMIN_ALLOWED_CIDRS``.
+    """
     keys = configured_keys()
     if not keys:
         raise HTTPException(status_code=404, detail="Not Found")
-
     ip = clientip.client_ip(request)
     if not _ip_allowed(ip):
         raise HTTPException(status_code=404, detail="Not Found")
+    return keys, ip
+
+
+def require_admin_surface(request: Request) -> None:
+    """Gate for the static admin UI files (no key: they carry no data).
+
+    The key is entered in the page and sent as ``X-Admin-Key`` on API calls.
+    """
+    _gate(request)
+
+
+def require_admin(request: Request, response: Response, api_key: str = Security(api_key_header)) -> AdminIdentity:
+    """FastAPI dependency: authenticate an admin request or raise."""
+    keys, ip = _gate(request)
+    response.headers["Cache-Control"] = "no-store"
 
     window = int(settings.ADMIN_LOCKOUT_MINUTES) * 60
     ip_key = clientip.hash_ip(ip, salt="admin")

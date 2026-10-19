@@ -1,7 +1,9 @@
 """Read-side queries over ``si_query_log`` for the admin API."""
 import base64
+import calendar
 import math
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -10,6 +12,8 @@ from bson import ObjectId
 from app.si import store
 
 WINDOWS = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7)}
+# window -> (bucket seconds, bucket count)
+BUCKETS = {"1h": (300, 12), "24h": (3600, 24), "7d": (86400, 7)}
 STATS_SCAN_CAP = 50000
 MAX_PAGE_SIZE = 200
 DEFAULT_PAGE_SIZE = 50
@@ -120,3 +124,46 @@ def query_logs(since: Optional[datetime] = None, until: Optional[datetime] = Non
             doc["timestamp"] = ts.isoformat()
         items.append(doc)
     return {"items": items, "next_cursor": next_cursor, "limit": limit}
+
+
+def _epoch(ts: datetime) -> float:
+    """Epoch seconds for naive (UTC) or aware datetimes."""
+    if ts.tzinfo is None:
+        return calendar.timegm(ts.timetuple()) + ts.microsecond / 1e6
+    return ts.timestamp()
+
+
+def compute_timeseries(window: str) -> Dict[str, Any]:
+    """Request and fallback counts per time bucket, oldest first, for charting."""
+    step, count = BUCKETS[window]
+    first = int(time.time() // step) * step - (count - 1) * step
+    cursor = store.col(store.QUERY_LOG).find(
+        {"timestamp": {"$gte": datetime.fromtimestamp(first, tz=timezone.utc)}},
+        {"timestamp": 1, "fallback": 1},
+    ).limit(STATS_SCAN_CAP)
+    buckets = [
+        {"t": datetime.fromtimestamp(first + i * step, tz=timezone.utc).isoformat(), "requests": 0, "fallbacks": 0}
+        for i in range(count)
+    ]
+    for doc in cursor:
+        ts = doc.get("timestamp")
+        if not isinstance(ts, datetime):
+            continue
+        index = int((_epoch(ts) - first) // step)
+        if 0 <= index < count:
+            buckets[index]["requests"] += 1
+            if doc.get("fallback"):
+                buckets[index]["fallbacks"] += 1
+    return {"window": window, "step_seconds": step, "buckets": buckets}
+
+
+def list_audit(limit: int = 50) -> Dict[str, Any]:
+    """Most recent admin actions, newest first."""
+    limit = max(1, min(int(limit), MAX_PAGE_SIZE))
+    items = []
+    for doc in store.col(store.AUDIT).find().sort([("timestamp", -1), ("_id", -1)]).limit(limit):
+        doc.pop("_id", None)
+        if isinstance(doc.get("timestamp"), datetime):
+            doc["timestamp"] = doc["timestamp"].isoformat()
+        items.append(doc)
+    return {"items": items, "limit": limit}
