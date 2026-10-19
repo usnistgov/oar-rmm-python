@@ -179,7 +179,9 @@ label { display: grid; gap: 6px; font-size: 13px; color: var(--faint); }
 .tbl td { padding: 13px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
 .tbl tr.row { cursor: pointer; }
 .tbl tr.row:hover td { background: var(--hover); }
-.tbl td.q { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbl td.q { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tbl td.num { white-space: nowrap; }
+.field-row + .tbl-wrap { margin-top: 22px; }
 .tbl td.r, .tbl th.r { text-align: right; }
 .tbl tr.detail td { padding: 4px 10px 22px; }
 .tbl-wrap { overflow-x: auto; margin: 0 -10px; }
@@ -207,5 +209,6 @@ dialog { border: 1px solid var(--line); border-radius: 24px; background: var(--b
 dialog::backdrop { background: var(--scrim); }
 dialog form { display: grid; gap: 16px; }
 dialog .actions { justify-content: flex-end; margin-top: 4px; }
+.form-grid + .actions { margin-top: 28px; }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); border: 1px solid var(--fg); background: var(--bg); border-radius: 980px; padding: 10px 22px; z-index: 10; max-width: calc(100vw - 32px); }
 .noscript { padding: 48px; text-align: center; }
