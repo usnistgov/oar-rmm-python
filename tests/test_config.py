@@ -46,6 +46,25 @@ class TestConfigComprehensive(unittest.TestCase):
         except Exception:
             pass  # Method might not exist
 
+    def test_dump_config_masks_credentials_in_uris(self):
+        """Passwords embedded in connection strings must not reach the logs"""
+        settings = Settings(
+            MONGO_URI="mongodb://appuser:S3cretPw@db.example:27017/oar",
+            MONGO_URI_METRICS="mongodb://metrics:An0therPw@metrics.example:27017/m",
+        )
+        with self.assertLogs("app.config", level="INFO") as logs:
+            settings.dump_config()
+        output = "\n".join(logs.output)
+        for secret in ("S3cretPw", "An0therPw", "appuser", "metrics:"):
+            self.assertNotIn(secret, output)
+        self.assertIn("mongodb://********@db.example:27017/oar", output)
+
+    def test_dump_config_leaves_plain_uris_readable(self):
+        settings = Settings(MONGO_URI="mongodb://localhost:27017")
+        with self.assertLogs("app.config", level="INFO") as logs:
+            settings.dump_config()
+        self.assertIn("MONGO_URI: mongodb://localhost:27017", "\n".join(logs.output))
+
     @patch.dict(os.environ, {
         'METRICS_DB_NAME': 'custom_metrics',
         'RECORDS_COLLECTION': 'custom_records'

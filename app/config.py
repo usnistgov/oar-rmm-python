@@ -21,6 +21,7 @@ from typing import Optional, Dict, Any
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 import os
+import re
 import requests
 import json
 import logging
@@ -176,6 +177,9 @@ class Settings(BaseSettings):
             if hide_secrets and any(w in key.lower() for w in ("password", "api_key", "salt", "admin_keys", "secret")):
                 logger.info(f"  {key}: ********")
             else:
+                if hide_secrets and isinstance(value, str):
+                    # Hide credentials embedded in connection strings (scheme://user:pass@host)
+                    value = re.sub(r"(?<=://)[^/@\s]+@", "********@", value)
                 logger.info(f"  {key}: {value}")
 
     @classmethod
