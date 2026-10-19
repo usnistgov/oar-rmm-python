@@ -209,6 +209,49 @@ curl -X PATCH -H "$H" -H "Content-Type: application/json" \
 curl -X POST -H "$H" https://HOST/admin/si/enable
 ```
 
+### Admin console
+
+A browser console for the same routes is served at `/admin/si/ui/` (and under
+`/rmm/admin/si/ui/` when behind the prefix). It shows the on/off switch with
+the circuit-breaker state, requests and fallbacks over time, latency, tokens
+and cost, budget usage, the request log, the blocklist, limits and an activity
+list.
+
+- It uses the same admin key. You type it into the page; it is kept only in
+  the page's memory (never in a cookie, `localStorage`, the URL or a log),
+  sent as `X-Admin-Key`, and forgotten on reload, on **Lock**, or after 15
+  minutes without activity.
+- The page files carry no data. They are still hidden (404) when no admin key
+  is configured or the client is outside `ADMIN_ALLOWED_CIDRS`, and the proxy
+  rule below covers them (`/admin/`).
+- It is served with a strict Content-Security-Policy (no inline code, no
+  third-party resources, no framing), `no-store` caching and no referrer. It
+  builds the page with text nodes only, so logged queries and model output
+  cannot inject markup.
+- Light and dark follow the system setting.
+
+### Settings from oar-config
+
+When the app loads its configuration from oar-config (`USE_REMOTE_CONFIG`),
+add these keys to the `oar-rmm*.yml` file for the environment. Quote the
+values; an unquoted YAML `false` is read as empty and ignored.
+
+```yaml
+oar.si.enabled: "true"                 # SI_ENABLED  (off unless true)
+oar.si.provider: "openai"              # SI_PROVIDER
+oar.si.model: "gpt-4o-mini"            # SI_MODEL
+oar.si.api.key: "..."                  # SI_API_KEY
+oar.si.ip.hash.salt: "..."             # IP_HASH_SALT (long random string)
+oar.si.trusted.proxy.hops: "1"         # SI_TRUSTED_PROXY_HOPS
+oar.si.admin.keys: "alice=<sha256 hex of alice's key>"   # ADMIN_KEYS
+oar.si.admin.allowed.cidrs: "10.0.0.0/8"                 # ADMIN_ALLOWED_CIDRS
+```
+
+Other optional keys: `oar.si.base.url`, `oar.si.llm.timeout`,
+`oar.si.log.retention.days`. Put only the **SHA-256 digest** of each admin key
+in `oar.si.admin.keys`, never the key itself, so the config repository never
+holds a usable credential. Environment variables still work as before.
+
 ### Block the admin routes at the proxy
 
 The RMM is a public API, so the app-level key is a second layer, not the only
@@ -259,6 +302,10 @@ version, provider/model, token and cost estimates, latencies, truncated raw
 model output (also redacted), validation result, the validated filter, result
 count, fallback and error class. Documents expire after `SI_LOG_RETENTION_DAYS`
 (default 90) through a TTL index; lowering it applies at the next start.
+Nothing is stored (no query text, user agent or client hash) while SI is off in
+the environment (`SI_ENABLED` not true) or `IP_HASH_SALT` is unset; requests
+are only logged while SI is configured on, including while it is switched off
+through the kill switch.
 Rotating `IP_HASH_SALT` unlinks all previously logged hashes and stops existing
 blocklist entries from matching. The admin audit log records the admin's source IP
 and is not subject to the TTL.
