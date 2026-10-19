@@ -27,7 +27,7 @@ from fastapi.openapi.utils import get_openapi
 from contextlib import asynccontextmanager
 from pathlib import Path
 from app.database import connect_db, create_collection_indexes
-from app.routers import paper, record, field, code, patent, api, releaseset, taxonomy, usagemetrics, version, facets, nl_search, admin_si
+from app.routers import paper, record, field, code, patent, api, releaseset, taxonomy, usagemetrics, version, facets, nl_search, admin_si, admin_ui
 from app.config import settings
 from app.si import store as si_store
 from app.middleware.metrics_middleware import MetricsMiddleware
@@ -243,6 +243,7 @@ app.include_router(facets.router)
 app.include_router(nl_search.router)
 # Private admin API: hidden from OpenAPI, authenticated per route, fail closed.
 app.include_router(admin_si.router, prefix="/admin/si", include_in_schema=False)
+app.include_router(admin_ui.router, prefix="/admin/si/ui", include_in_schema=False)
 app.include_router(paper.router) 
 app.include_router(code.router)
 app.include_router(patent.router)

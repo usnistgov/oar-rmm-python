@@ -59,7 +59,7 @@ def compute_stats(window: str) -> Dict[str, Any]:
     top = sorted(blocked.items(), key=lambda kv: kv[1], reverse=True)[:10]
     return {
         "window": window,
-        "since": since.isoformat(),
+        "since": store.iso_utc(since),
         "requests": total,
         "truncated": truncated,
         "fallbacks": fallbacks,
@@ -121,7 +121,7 @@ def query_logs(since: Optional[datetime] = None, until: Optional[datetime] = Non
         doc.pop("_id", None)
         ts = doc.get("timestamp")
         if isinstance(ts, datetime):
-            doc["timestamp"] = ts.isoformat()
+            doc["timestamp"] = store.iso_utc(ts)
         items.append(doc)
     return {"items": items, "next_cursor": next_cursor, "limit": limit}
 
@@ -164,6 +164,6 @@ def list_audit(limit: int = 50) -> Dict[str, Any]:
     for doc in store.col(store.AUDIT).find().sort([("timestamp", -1), ("_id", -1)]).limit(limit):
         doc.pop("_id", None)
         if isinstance(doc.get("timestamp"), datetime):
-            doc["timestamp"] = doc["timestamp"].isoformat()
+            doc["timestamp"] = store.iso_utc(doc["timestamp"])
         items.append(doc)
     return {"items": items, "limit": limit}

@@ -36,6 +36,11 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def iso_utc(value: datetime) -> str:
+    """ISO-8601 string that always carries a UTC offset (Mongo returns naive UTC)."""
+    return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).isoformat()
+
+
 def set_db(db: Any) -> None:
     """Inject a database (tests); pass ``None`` to restore the real one."""
     global _db_override, _indexes_ready

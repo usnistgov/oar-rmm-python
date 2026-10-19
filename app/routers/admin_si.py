@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
-from app.si import audit, blocklist, breaker, control, metrics, stats, usage
+from app.si import audit, blocklist, breaker, control, metrics, stats, store, usage
 from app.si.admin_auth import AdminIdentity, require_admin
 
 router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
@@ -37,7 +37,7 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
 
 
 def _iso(value: Any) -> Any:
-    return value.isoformat() if isinstance(value, datetime) else value
+    return store.iso_utc(value) if isinstance(value, datetime) else value
 
 
 def _public_state(entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
