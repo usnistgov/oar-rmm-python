@@ -21,7 +21,10 @@ def search_nl(request: Request, body: NLSearchBody):
     The response is the standard record search response plus
     ``nl2filter: {fallback, interpretation}``.
     """
-    ip_hash = clientip.hash_ip(clientip.client_ip(request))
+    try:
+        ip_hash = clientip.hash_ip(clientip.client_key(clientip.client_ip(request)))
+    except ValueError:
+        ip_hash = ""  # no salt configured: SI is off and nothing client-identifying is kept
     return service.handle(body, ip_hash, request.headers.get("user-agent", ""))
 
 

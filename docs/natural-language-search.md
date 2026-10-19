@@ -161,8 +161,13 @@ header.
 
 - No admin key configured: every route returns 404.
 - Missing key, wrong key and locked-out clients get the same 401.
-- Failed attempts are delayed, and after `ADMIN_MAX_FAILED_AUTH` failures the
-  source IP is locked out for `ADMIN_LOCKOUT_MINUTES`.
+- Failed attempts count per source, and after `ADMIN_MAX_FAILED_AUTH` failures
+  that source is locked out for `ADMIN_LOCKOUT_MINUTES` (even with a valid key).
+  A source is an IPv4 address or a whole IPv6 /64. There is no sleep on
+  failure, so bad requests cannot tie up workers that also serve the public API.
+- If the lockout is ever triggered against you (for example by someone sharing
+  your address), `SI_ENABLED=false` in the environment is still a complete
+  emergency stop.
 - Keys are stored as SHA-256 hashes and compared in constant time. Each key
   has a name, which is what appears in the audit log. Rotate by adding a new
   name, switching clients, then removing the old one.
@@ -218,9 +223,18 @@ location ~ ^/(rmm/)?admin/ {
 }
 ```
 
-`ADMIN_ALLOWED_CIDRS` enforces the same rule inside the app. If the app runs
-behind a proxy, set `SI_TRUSTED_PROXY_HOPS` so the real client address is
-used for the allow-list, rate limits and lockouts.
+`ADMIN_ALLOWED_CIDRS` enforces the same rule inside the app.
+
+**Behind a proxy, set `SI_TRUSTED_PROXY_HOPS` to the number of proxies in
+front of the app (for example `1`).** The app then reads the client address
+from the right-hand end of `X-Forwarded-For` (all header lines are joined, and
+only entries added by your own proxies are trusted). With the default of `0`
+the address is the socket peer, so behind a proxy every user looks like one
+client: the SI rate limit becomes a single shared bucket, one anonymous user
+can lock the admin API out for everyone, and `ADMIN_ALLOWED_CIDRS` is checked
+against the proxy rather than the user. Your proxy must also overwrite or
+append to `X-Forwarded-For`, never pass a client-supplied value through as the
+last entry.
 
 ## Monitoring
 
@@ -239,7 +253,7 @@ used for the allow-list, rate limits and lockouts.
 ## Privacy and retention
 
 `si_query_log` stores, per request: timestamp, request id, **salted hash** of
-the client IP (never the IP), truncated user agent, the query text truncated to
+the client address (never the address; IPv6 clients are grouped by /64), truncated user agent, the query text truncated to
 the max length and redacted of obvious emails and phone numbers, prompt
 version, provider/model, token and cost estimates, latencies, truncated raw
 model output (also redacted), validation result, the validated filter, result

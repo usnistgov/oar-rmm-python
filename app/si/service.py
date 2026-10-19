@@ -93,6 +93,9 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
     started = time.monotonic()
     request_id = uuid.uuid4().hex
     limits = control.get_limits()
+    # When SI is not opted in (env) or has no salt, keep nothing about the request:
+    # no query text, user agent or client hash is stored.
+    collect = bool(ip_hash) and control.disabled_reason() not in ("env_disabled", "ip_hash_salt_missing")
     query = translator.sanitize_query(body.query, limits.max_query_length)
     log: Dict[str, Any] = {
         "request_id": request_id, "client_ip_hash": ip_hash, "user_agent": user_agent,
@@ -120,7 +123,8 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
         raise
     finally:
         log["total_latency_ms"] = int((time.monotonic() - started) * 1000)
-        query_log.write(query_log.build_doc(limits.max_query_length, **log))
+        if collect:
+            query_log.write(query_log.build_doc(limits.max_query_length, **log))
         fallback = log.get("fallback")
         metrics.requests_total.labels("fallback" if fallback else "success", fallback or "none").inc()
         query_log.log_event(
@@ -128,5 +132,5 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
             error_class=log.get("error_class"), result_count=log.get("result_count"),
             total_latency_ms=log["total_latency_ms"], llm_latency_ms=log.get("llm_latency_ms"),
             tokens_in=log.get("tokens_in"), tokens_out=log.get("tokens_out"),
-            prompt_version=log["prompt_version"], client_ip_hash=ip_hash,
+            prompt_version=log["prompt_version"], client_ip_hash=ip_hash if collect else None,
         )

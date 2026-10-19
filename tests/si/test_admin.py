@@ -28,9 +28,6 @@ class AdminCase(SITestCase):
             ADMIN_ALLOWED_CIDRS="", ADMIN_MAX_FAILED_AUTH=5, ADMIN_LOCKOUT_MINUTES=15,
             ADMIN_RATE_LIMIT_PER_MIN=60,
         )
-        patcher = patch("app.si.admin_auth.time.sleep")
-        self.sleep = patcher.start()
-        self.addCleanup(patcher.stop)
         self.client = TestClient(app)
 
     def audit_docs(self):
@@ -64,12 +61,23 @@ class TestAuth(AdminCase):
             res = self.client.request(method, path, json={})
             self.assertEqual(res.status_code, 401, path)
 
-    def test_failed_attempts_delay_then_lock_out_even_valid_key(self):
+    def test_failed_attempts_lock_out_even_valid_key(self):
         for _ in range(5):
             self.assertEqual(self.client.get("/admin/si/status", headers={"X-Admin-Key": "bad"}).status_code, 401)
-        self.assertTrue(self.sleep.called)
         locked = self.client.get("/admin/si/status", headers=H)
         self.assertEqual((locked.status_code, locked.json()), (401, {"detail": "Unauthorized"}))
+
+    def test_lockout_covers_the_whole_ipv6_allocation(self):
+        for host in ("2001:db8:9:9::1", "2001:db8:9:9::2", "2001:db8:9:9::3", "2001:db8:9:9::4", "2001:db8:9:9::5"):
+            with patch("app.si.admin_auth.clientip.client_ip", return_value=host):
+                self.client.get("/admin/si/status", headers={"X-Admin-Key": "bad"})
+        with patch("app.si.admin_auth.clientip.client_ip", return_value="2001:db8:9:9:aaaa::7"):
+            self.assertEqual(self.client.get("/admin/si/status", headers=H).status_code, 401)
+        with patch("app.si.admin_auth.clientip.client_ip", return_value="2001:db8:9:8::1"):
+            self.assertEqual(self.client.get("/admin/si/status", headers=H).status_code, 200)
+
+    def test_no_sleep_on_failed_auth(self):
+        self.assertFalse(hasattr(admin_auth, "time"))
 
     def test_second_named_key_works_and_is_attributed(self):
         h2 = {"X-Admin-Key": OTHER_KEY}

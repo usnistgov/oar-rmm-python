@@ -198,11 +198,32 @@ class TestFallbacks(NLEndpointCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["ResultCount"], 0)
 
-    def test_every_request_is_logged(self):
-        self.use_settings(SI_ENABLED=False)
+    def test_every_request_is_logged_when_switched_off_in_db(self):
+        control.set_enabled(False, "maintenance", "alice")
         self.post("a")
         self.post("b")
         self.assertEqual(self.db[store.QUERY_LOG].count_documents({"fallback": "disabled"}), 2)
+
+    def test_nothing_is_stored_when_si_is_not_opted_in(self):
+        self.use_settings(SI_ENABLED=False)
+        self.post("my query a.b@nist.gov")
+        self.assertEqual(self.db[store.QUERY_LOG].count_documents({}), 0)
+
+    def test_nothing_is_stored_and_no_unsalted_hash_without_salt(self):
+        from pydantic import SecretStr
+        self.use_settings(IP_HASH_SALT=SecretStr(""))
+        res = self.post("about entropy")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["nl2filter"]["fallback"], "disabled")
+        self.assertEqual(self.db[store.QUERY_LOG].count_documents({}), 0)
+
+    def test_same_ipv6_allocation_shares_one_rate_limit_bucket(self):
+        control.update_limits(control.LimitsPatch(rate_limit_per_min=2), "t")
+        results = []
+        for host in ("2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:2:ffff::3"):
+            with patch("app.routers.nl_search.clientip.client_ip", return_value=host):
+                results.append(self.post("about entropy").json()["nl2filter"]["fallback"])
+        self.assertEqual(results, [None, None, "rate_limited"])
 
     def test_mongo_log_failure_does_not_break_response(self):
         with patch("app.si.service.query_log.write", return_value=False):

@@ -11,8 +11,10 @@ Behaviour, fail closed throughout:
 - Missing key, wrong key and locked-out client all return the same 401.
 - Keys are configured as ``name=<sha256 hex of the key>`` pairs, compared with
   ``secrets.compare_digest`` against every configured key (no early exit).
-- Failed attempts add a growing delay and, past ``ADMIN_MAX_FAILED_AUTH``
-  within ``ADMIN_LOCKOUT_MINUTES``, lock the source IP out.
+- Past ``ADMIN_MAX_FAILED_AUTH`` failures within ``ADMIN_LOCKOUT_MINUTES`` the
+  source (IPv4 address or IPv6 /64) is locked out. There is deliberately no
+  sleep on failure: sleeping would tie up worker threads shared with the
+  public API.
 - If the counters cannot be read (MongoDB down) the request is refused (503).
 """
 import hashlib
@@ -20,7 +22,6 @@ import ipaddress
 import logging
 import re
 import secrets
-import time
 from dataclasses import dataclass
 from typing import Dict, List
 
@@ -35,7 +36,6 @@ logger = logging.getLogger("app.si.admin")
 api_key_header = APIKeyHeader(name="X-Admin-Key", auto_error=False)
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_MAX_DELAY_S = 2.0
 
 
 @dataclass(frozen=True)
@@ -128,7 +128,7 @@ def require_admin(request: Request, response: Response, api_key: str = Security(
     response.headers["Cache-Control"] = "no-store"
 
     window = int(settings.ADMIN_LOCKOUT_MINUTES) * 60
-    ip_key = clientip.hash_ip(ip, salt="admin")
+    ip_key = clientip.hash_ip(clientip.client_key(ip), salt="admin")
     try:
         failures = ratelimit.count("admin_fail", ip_key, window)
         if failures >= int(settings.ADMIN_MAX_FAILED_AUTH):
@@ -136,8 +136,7 @@ def require_admin(request: Request, response: Response, api_key: str = Security(
 
         name = _match_key(api_key, keys)
         if name is None:
-            failures = ratelimit.hit("admin_fail", ip_key, window)
-            time.sleep(min(0.25 * failures, _MAX_DELAY_S))
+            ratelimit.hit("admin_fail", ip_key, window)
             logger.warning("admin auth failed")
             raise _unauthorized()
 
