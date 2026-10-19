@@ -179,6 +179,31 @@ class Settings(BaseSettings):
                 logger.info(f"  {key}: {value}")
 
     @classmethod
+    def _coerce_typed(cls, name: str, value: Any) -> Any:
+        """Convert a remote/file value to the field's declared type.
+
+        Remote values are applied with ``setattr``, which skips pydantic
+        validation, so secrets must be wrapped in ``SecretStr`` and numbers and
+        booleans converted here. Returns ``None`` (value ignored, default kept)
+        when the value cannot be converted.
+        """
+        field = cls.model_fields.get(name)
+        annotation = field.annotation if field is not None else None
+        try:
+            if annotation is SecretStr:
+                return SecretStr(str(value))
+            if annotation is bool:
+                return str(value).strip().lower() in ("1", "true", "yes", "on")
+            if annotation is int:
+                return int(value)
+            if annotation is float:
+                return float(value)
+        except (TypeError, ValueError):
+            logger.warning(f"Ignoring invalid value for {name}")
+            return None
+        return value
+
+    @classmethod
     def _parse_remote_json(cls, config_json: Dict[str, Any]) -> Dict[str, Any]:
         """
         Parse the remote configuration JSON into a flat dictionary with environment variable keys
@@ -214,7 +239,19 @@ class Settings(BaseSettings):
             "dbcollections.uniqueUsers": "UNIQUE_USERS_COLLECTION",
             "dbcollections.repoMetrics": "REPO_METRICS_COLLECTION",
             "dbcollections.versions": "VERSIONS_COLLECTION",
-            "dbcollections.releasesets": "RELEASESETS_COLLECTION"
+            "dbcollections.releasesets": "RELEASESETS_COLLECTION",
+            # Natural-language search (SI) and its admin API
+            "oar.si.enabled": "SI_ENABLED",
+            "oar.si.provider": "SI_PROVIDER",
+            "oar.si.model": "SI_MODEL",
+            "oar.si.api.key": "SI_API_KEY",
+            "oar.si.base.url": "SI_BASE_URL",
+            "oar.si.llm.timeout": "SI_LLM_TIMEOUT_S",
+            "oar.si.ip.hash.salt": "IP_HASH_SALT",
+            "oar.si.trusted.proxy.hops": "SI_TRUSTED_PROXY_HOPS",
+            "oar.si.log.retention.days": "SI_LOG_RETENTION_DAYS",
+            "oar.si.admin.keys": "ADMIN_KEYS",
+            "oar.si.admin.allowed.cidrs": "ADMIN_ALLOWED_CIDRS",
         }
         
         # Extract values from nested JSON
@@ -229,6 +266,10 @@ class Settings(BaseSettings):
                 
                 # Only set if we found a non-dictionary value
                 if value and not isinstance(value, dict):
+                    if python_key.startswith(("SI_", "ADMIN_", "IP_HASH_")):
+                        value = cls._coerce_typed(python_key, value)
+                        if value is None:
+                            continue
                     result[python_key] = value
             except (AttributeError, KeyError):
                 # If key doesn't exist or path is invalid, continue to next mapping
