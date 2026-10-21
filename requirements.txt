@@ -15,7 +15,6 @@ iniconfig==2.1.0
 mongomock==4.3.0
 packaging==25.0
 pluggy==1.6.0
-prometheus_client==0.26.0
 pydantic==2.10.6
 pydantic-settings==2.8.1
 pydantic_core==2.27.2

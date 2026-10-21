@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from app.si import blocklist, breaker, control, metrics, ratelimit, usage
+from app.si import blocklist, breaker, control, ratelimit, usage
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,6 @@ def check(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
 
     try:
         if blocklist.is_blocked(client_ip_hash):
-            metrics.blocklist_hits_total.inc()
             return GuardOutcome("rate_limited", "blocklist")
     except Exception as exc:
         logger.error("SI blocklist check failed: %s", type(exc).__name__)
@@ -47,13 +46,11 @@ def check(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
 
     try:
         if ratelimit.hit("client", client_ip_hash) > limits.rate_limit_per_min:
-            metrics.rate_limit_hits_total.labels("client").inc()
             return GuardOutcome("rate_limited", "rate_limit_client")
         global_count = ratelimit.hit("global", "*")
         if breaker.check_request_rate(global_count, limits):
             return GuardOutcome("disabled", "breaker_request_rate")
         if global_count > limits.global_rate_limit_per_min:
-            metrics.rate_limit_hits_total.labels("global").inc()
             return GuardOutcome("rate_limited", "rate_limit_global")
     except Exception as exc:
         logger.error("SI rate limit check failed: %s", type(exc).__name__)

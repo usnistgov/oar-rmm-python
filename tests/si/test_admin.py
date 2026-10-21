@@ -12,7 +12,7 @@ ADMIN_ROUTES = [
     ("GET", "/admin/si/status"), ("POST", "/admin/si/disable"), ("POST", "/admin/si/enable"),
     ("GET", "/admin/si/stats"), ("GET", "/admin/si/logs"), ("GET", "/admin/si/blocklist"),
     ("POST", "/admin/si/blocklist"), ("DELETE", "/admin/si/blocklist"),
-    ("GET", "/admin/si/limits"), ("PATCH", "/admin/si/limits"), ("GET", "/admin/si/metrics"),
+    ("GET", "/admin/si/limits"), ("PATCH", "/admin/si/limits"),
     ("GET", "/admin/si/timeseries"), ("GET", "/admin/si/audit"),
 ]
 H = {"X-Admin-Key": ADMIN_KEY}
@@ -315,20 +315,6 @@ class TestNoStore(AdminCase):
         self.assertEqual(self.client.get("/admin/si/status").headers["cache-control"], "no-store")
 
 
-class TestMetricsRoute(AdminCase):
-    def test_requires_auth_and_exposes_metrics(self):
-        self.assertEqual(self.client.get("/admin/si/metrics").status_code, 401)
-        res = self.client.get("/admin/si/metrics", headers=H)
-        self.assertEqual(res.status_code, 200)
-        for name in ("si_requests_total", "si_llm_latency_seconds", "si_tokens_total", "si_cost_usd_total",
-                     "si_rate_limit_hits_total", "si_blocklist_hits_total", "si_breaker_trips_total",
-                     "si_kill_switch_enabled 1.0"):
-            self.assertIn(name, res.text)
-
-    def test_gauge_reflects_switch(self):
-        control.set_enabled(False, "x", "a")
-        self.assertIn("si_kill_switch_enabled 0.0", self.client.get("/admin/si/metrics", headers=H).text)
-
-    def test_not_served_on_public_paths(self):
-        for path in ("/metrics", "/search/nl/metrics", "/rmm/metrics"):
-            self.assertIn(self.client.get(path).status_code, (404, 405))
+class TestRemovedRoutes(AdminCase):
+    def test_metrics_endpoint_is_gone(self):
+        self.assertEqual(self.client.get("/admin/si/metrics", headers=H).status_code, 404)

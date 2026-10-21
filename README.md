@@ -210,8 +210,8 @@ off, rate limited, over budget, LLM error, invalid output, no results) falls
 back to full-text search, reported in `nl2filter.fallback`.
 
 SI is off unless `SI_ENABLED=true` (and `IP_HASH_SALT` is set). It has a shared
-kill switch, an automatic circuit breaker, per-request logging and Prometheus
-metrics, and a private admin API at `/admin/si` that must also be blocked at
+kill switch, an automatic circuit breaker, per-request logging and an admin console
+with live stats, and a private admin API at `/admin/si` that must also be blocked at
 the reverse proxy.
 
 Emergency disable: `POST /admin/si/disable` with `{"reason": "..."}`, or set

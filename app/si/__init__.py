@@ -13,5 +13,5 @@ Layers, each independently testable:
 - ``providers``      LLM access (the only code that talks to an LLM)
 - ``translator``     one bounded, timed-out LLM call
 - ``control``/``breaker``/``guards``/``ratelimit``  kill switch, circuit breaker, abuse protection
-- ``query_log``/``metrics``/``audit``  observability
+- ``query_log``/``audit``  observability
 """

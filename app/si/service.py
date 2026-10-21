@@ -10,7 +10,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from app.config import settings
-from app.si import breaker, control, executor, guards, interpretation, metrics, query_log, translator, usage, validator
+from app.si import breaker, control, executor, guards, interpretation, query_log, translator, usage, validator
 from app.si.models import NLSearchBody
 from app.si.providers import get_provider
 from app.si.providers.base import ProviderError
@@ -19,14 +19,10 @@ logger = logging.getLogger(__name__)
 
 
 def _record_llm_success(res, limits: control.Limits, log: Dict[str, Any]) -> None:
-    """Metrics, spend and breaker accounting for a completed LLM call."""
+    """Spend and breaker accounting for a completed LLM call."""
     cost = usage.estimate_cost_usd(res.tokens_in, res.tokens_out)
     log.update(tokens_in=res.tokens_in, tokens_out=res.tokens_out, est_cost_usd=cost,
                provider=res.provider, model=res.model)
-    metrics.llm_latency.observe(log["llm_latency_ms"] / 1000.0)
-    metrics.tokens_total.labels("in").inc(res.tokens_in)
-    metrics.tokens_total.labels("out").inc(res.tokens_out)
-    metrics.cost_usd_total.inc(cost)
     try:
         usage.record_usage(res.tokens_in + res.tokens_out, cost, limits)
         breaker.record_llm_call(True, limits)
@@ -35,7 +31,6 @@ def _record_llm_success(res, limits: control.Limits, log: Dict[str, Any]) -> Non
 
 
 def _record_llm_failure(error_class: str, limits: control.Limits) -> None:
-    metrics.llm_errors_total.labels(error_class).inc()
     if error_class == "ConcurrencyLimit":
         return  # our own cap, not evidence that the provider is unhealthy
     try:
@@ -126,7 +121,6 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
         if collect:
             query_log.write(query_log.build_doc(limits.max_query_length, **log))
         fallback = log.get("fallback")
-        metrics.requests_total.labels("fallback" if fallback else "success", fallback or "none").inc()
         query_log.log_event(
             "si_request", request_id, fallback=fallback, blocked_reason=log.get("blocked_reason"),
             error_class=log.get("error_class"), result_count=log.get("result_count"),

@@ -26,7 +26,7 @@ query_builder  the ONLY place Mongo operators are created (re.escape, operator a
   v
 executor ---- RecordCRUD.run_query (same paging, dedup and response shape as /records)
   v
-query_log + metrics (every request, including blocked and disabled ones)
+query_log (every request, including blocked and switched-off ones)
 ```
 
 | Module (`app/si/`) | Role |
@@ -40,7 +40,7 @@ query_log + metrics (every request, including blocked and disabled ones)
 | `translator.py` | Timeout, concurrency cap, query sanitising |
 | `control.py` | Kill switch state and runtime limits (MongoDB, cached in-process) |
 | `guards.py`, `ratelimit.py`, `usage.py`, `blocklist.py`, `breaker.py` | Abuse protection |
-| `query_log.py`, `metrics.py`, `audit.py` | Observability |
+| `query_log.py`, `audit.py` | Observability |
 | `admin_auth.py` | Admin authentication (swap this file for SSO/JWT) |
 | `service.py`, `executor.py` | Request orchestration and execution |
 
@@ -192,7 +192,6 @@ echo -n "$KEY" | shasum -a 256      # put the digest in ADMIN_KEYS=alice=<digest
 | `POST /admin/si/blocklist` | `{"client_ip_hash", "reason", "expires_at"?}` |
 | `DELETE /admin/si/blocklist?client_ip_hash=...` | Remove an entry |
 | `GET /admin/si/limits`, `PATCH /admin/si/limits` | Runtime limits |
-| `GET /admin/si/metrics` | Prometheus metrics |
 
 ```bash
 H="X-Admin-Key: $KEY"
@@ -281,12 +280,9 @@ last entry.
 
 ## Monitoring
 
-- **Prometheus** (`/admin/si/metrics`, admin side only): `si_requests_total{outcome,fallback}`,
-  `si_llm_latency_seconds`, `si_llm_errors_total`, `si_tokens_total`,
-  `si_cost_usd_total`, `si_rate_limit_hits_total`, `si_blocklist_hits_total`,
-  `si_breaker_trips_total`, `si_kill_switch_enabled`. Counters are per worker
-  process; `/admin/si/stats` aggregates the shared log and is the
-  cross-worker view.
+- **Admin console and stats**: `/admin/si/ui/` and `GET /admin/si/stats`
+  read the shared `si_query_log`, so they show volume, fallbacks, latency,
+  tokens, cost and top blocked clients across all workers and instances.
 - **Logs**: one JSON line per request on logger `app.si`, carrying `request_id`.
   Provider errors never include the API key.
 - **MongoDB collections**: `si_control`, `si_query_log`, `si_admin_audit`,
@@ -341,6 +337,5 @@ and is not subject to the TTL.
   limit is possible across a boundary.
 - The date range applies to the `modified` field (the only date every record
   has); change `DATE_FIELDS` in `schema_config.py` to use another.
-- Prometheus counters are per process (see Monitoring).
 - Tests never call a real LLM; they use `FakeProvider`:
   `python -m pytest tests/si`.

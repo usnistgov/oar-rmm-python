@@ -13,7 +13,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from app.si import control, metrics, store
+from app.si import control, store
 from app.si.control import Limits
 
 logger = logging.getLogger(__name__)
@@ -54,9 +54,8 @@ def evaluate_error_rate(limits: Limits) -> bool:
         return False
     rate = 100.0 * errors / calls
     if rate >= limits.breaker_error_rate_pct:
-        return _trip(
-            "llm_error_rate %.0f%% (%d/%d) over %d min" % (rate, errors, calls, limits.breaker_window_minutes),
-            "llm_error_rate",
+        return control.trip(
+            "llm_error_rate %.0f%% (%d/%d) over %d min" % (rate, errors, calls, limits.breaker_window_minutes)
         )
     return False
 
@@ -64,9 +63,8 @@ def evaluate_error_rate(limits: Limits) -> bool:
 def check_request_rate(global_count: int, limits: Limits) -> bool:
     """Trip when this minute's global request count exceeds the anomaly ceiling."""
     if global_count > limits.breaker_rate_anomaly_rpm:
-        return _trip(
-            "request_rate_anomaly %d req/min > %d" % (global_count, limits.breaker_rate_anomaly_rpm),
-            "request_rate_anomaly",
+        return control.trip(
+            "request_rate_anomaly %d req/min > %d" % (global_count, limits.breaker_rate_anomaly_rpm)
         )
     return False
 
@@ -75,11 +73,4 @@ def trip_on_budget(reason: str, limits: Limits) -> bool:
     """Trip for budget exhaustion when configured to."""
     if not limits.breaker_trip_on_budget:
         return False
-    return _trip(reason, "budget")
-
-
-def _trip(reason: str, label: str) -> bool:
-    tripped = control.trip(reason)
-    if tripped:
-        metrics.breaker_trips_total.labels(label).inc()
-    return tripped
+    return control.trip(reason)

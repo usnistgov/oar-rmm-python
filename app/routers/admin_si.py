@@ -7,11 +7,11 @@ In production this prefix must ALSO be blocked at the reverse proxy.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
-from app.si import audit, blocklist, breaker, control, metrics, stats, store, usage
+from app.si import audit, blocklist, breaker, control, stats, store, usage
 from app.si.admin_auth import AdminIdentity, require_admin
 
 router = APIRouter(dependencies=[Depends(require_admin)], include_in_schema=False)
@@ -192,9 +192,3 @@ def patch_limits(patch: control.LimitsPatch, admin: AdminIdentity = Depends(requ
     audit.record(admin.name, "limits_update", admin.source_ip, change["old"], change["new"])
     return change["new"]
 
-
-@router.get("/metrics")
-def get_metrics():
-    """Prometheus metrics (internal scrape endpoint)."""
-    payload, content_type = metrics.render()
-    return Response(content=payload, media_type=content_type)
