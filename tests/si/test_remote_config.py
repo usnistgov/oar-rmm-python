@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -54,12 +55,17 @@ class TestRemoteConfig(unittest.TestCase):
             self.assertEqual(admin_auth.configured_keys(), {"alice": DIGEST})
 
     def test_missing_si_keys_keep_safe_defaults(self):
-        s = load({k: v for k, v in SOURCE.items() if "oar.si" not in k})
+        # Ignore any SI settings from the developer's shell or app/.env.
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("SI_", "ADMIN_", "IP_HASH_"))}
+        with patch.dict(os.environ, clean, clear=True):
+            s = load({k: v for k, v in SOURCE.items() if "oar.si" not in k})
         self.assertFalse(s.SI_ENABLED)
         self.assertEqual(s.ADMIN_KEYS.get_secret_value(), "")
 
     def test_invalid_numbers_are_ignored_not_fatal(self):
-        s = load({**SOURCE, "oar.si.trusted.proxy.hops": "many", "oar.si.llm.timeout": "fast"})
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("SI_", "ADMIN_", "IP_HASH_"))}
+        with patch.dict(os.environ, clean, clear=True):
+            s = load({**SOURCE, "oar.si.trusted.proxy.hops": "many", "oar.si.llm.timeout": "fast"})
         self.assertEqual(s.SI_TRUSTED_PROXY_HOPS, 0)
         self.assertEqual(s.SI_LLM_TIMEOUT_S, 8.0)
 
