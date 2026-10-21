@@ -4,7 +4,7 @@
   // The admin key lives only in this closure: never in storage, cookies or the URL.
   const BASE = location.pathname.replace(/\/ui(\/.*)?$/, "");
   const IDLE_MS = 15 * 60 * 1000;
-  const REFRESH_MS = 30 * 1000;
+  const REFRESH_MS = 15 * 1000;
   const app = document.getElementById("app");
   const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -210,26 +210,40 @@
     input.focus();
   }
 
+  // Polls the visible view; also runs the moment the tab becomes visible again,
+  // because browsers throttle timers in background tabs.
+  function autoRefresh() {
+    if (!S.key || document.hidden || document.querySelector("dialog[open]")) return;
+    if (S.view === "overview") renderView(true);
+    else if (S.view === "logs" && !document.querySelector("tr.row[aria-expanded='true']") && !document.querySelector("#view form:focus-within")) renderView(true);
+    else refreshPill();
+  }
+  document.addEventListener("visibilitychange", autoRefresh);
+  window.addEventListener("focus", autoRefresh);
+
   function startSession() {
     S.view = "overview";
     bumpIdle();
     clearInterval(S.refresh);
-    S.refresh = setInterval(() => {
-      if (!S.key || document.hidden) return;
-      if (S.view === "overview") renderView(true); else refreshPill();
-    }, REFRESH_MS);
+    S.refresh = setInterval(autoRefresh, REFRESH_MS);
     renderShell();
     renderView();
   }
 
   // ---------- Shell ----------
   let pill = null;
+  let updatedEl = null;
+  function markUpdated() {
+    if (updatedEl) updatedEl.textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  }
   function renderShell() {
+    updatedEl = h("span", { class: "sub updated", "aria-live": "off" });
     pill = h("div", { class: "status-pill" }, h("span", { class: "dot idle" }), h("span", {}, "…"));
     const tabs = h("nav", { class: "tabs", "aria-label": "Sections" }, TABS.map(([id, label]) =>
       h("button", { class: "tab", type: "button", "data-view": id, "aria-current": id === S.view ? "page" : null, onclick: () => navigate(id) }, label)));
     app.replaceChildren(h("div", { class: "shell" },
-      h("header", { class: "top" }, h("div", { class: "brand" }, "SI ", h("span", {}, "Admin")), tabs, h("div", { class: "spacer" }), pill,
+      h("header", { class: "top" }, h("div", { class: "brand" }, "SI ", h("span", {}, "Admin")), tabs, h("div", { class: "spacer" }), updatedEl, pill,
+        h("button", { class: "btn quiet small", type: "button", onclick: () => renderView() }, "Refresh"),
         h("button", { class: "btn quiet small", type: "button", onclick: () => lock("") }, "Lock")),
       h("main", { id: "view" })));
   }
@@ -255,7 +269,8 @@
     if (!root || !S.key) return;
     try {
       const views = { overview: viewOverview, logs: viewLogs, blocklist: viewBlocklist, limits: viewLimits, activity: viewActivity };
-      await views[S.view](root, () => token !== S.token || !S.key);
+      await views[S.view](root, () => token !== S.token || !S.key, silent);
+      if (token === S.token) markUpdated();
     } catch (err) {
       if (token !== S.token || !S.key || err.status === 401) return;
       if (silent) return;
@@ -352,20 +367,22 @@
     return h("div", { class: "chart" }, svg, tip);
   }
 
-  function ring(label, used, cap, format) {
+  function ring(label, used, cap, format, instant) {
     const R = 48, C = 2 * Math.PI * R, ratio = cap > 0 ? used / cap : 0;
     const value = s("circle", { class: "value", cx: 60, cy: 60, r: R, transform: "rotate(-90 60 60)", "stroke-dasharray": "0 " + C });
     const svg = s("svg", { viewBox: "0 0 120 120", role: "img", "aria-label": label + " " + pct(ratio) },
       s("circle", { class: "track", cx: 60, cy: 60, r: R }), value,
       s("text", { class: "center", x: 60, y: 67, "text-anchor": "middle" }, pct(ratio)));
-    requestAnimationFrame(() => value.setAttribute("stroke-dasharray", Math.min(ratio, 1) * C + " " + C));
+    const fill = Math.min(ratio, 1) * C + " " + C;
+    if (instant) value.setAttribute("stroke-dasharray", fill);
+    else requestAnimationFrame(() => value.setAttribute("stroke-dasharray", fill));
     return h("div", { class: "ring" }, svg,
       h("div", { class: "cap" }, h("span", { class: "dot " + (ratio >= 1 ? "off" : ratio >= 0.8 ? "warn" : "on") }), label),
       h("div", { class: "detail num" }, format(used) + " of " + format(cap)));
   }
 
   function bars(entries, total) {
-    if (!entries.length) return h("p", { class: "empty" }, "Nothing in this window yet.");
+    if (!entries.length) return h("p", { class: "empty" }, "No natural-language searches in this window. Only requests to POST /search/nl appear here.");
     return h("div", { class: "bars" }, entries.map(([name, count]) =>
       h("div", { class: "bar-row" },
         h("div", { class: "meta" }, h("span", {}, OUTCOMES[name] || name), h("span", { class: "faint num" }, fmtInt(count))),
@@ -376,7 +393,7 @@
   }
 
   // ---------- Overview ----------
-  async function viewOverview(root, stale) {
+  async function viewOverview(root, stale, silent) {
     const [status, stats, series] = await Promise.all([
       api("/status"), api("/stats", { query: { window: S.window } }), api("/timeseries", { query: { window: S.window } }),
     ]);
@@ -424,9 +441,9 @@
       h("div", { class: "grid cols-even" },
         h("div", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Budget")),
           used ? h("div", { class: "rings" },
-            ring("Daily tokens", used.day.tokens, budget.daily_token_budget, fmtInt),
-            ring("Daily cost", used.day.cost_usd, budget.daily_cost_budget_usd, usd),
-            ring("Monthly cost", used.month.cost_usd, budget.monthly_cost_budget_usd, usd)) : h("p", { class: "empty" }, "Usage is unavailable right now.")),
+            ring("Daily tokens", used.day.tokens, budget.daily_token_budget, fmtInt, silent),
+            ring("Daily cost", used.day.cost_usd, budget.daily_cost_budget_usd, usd, silent),
+            ring("Monthly cost", used.month.cost_usd, budget.monthly_cost_budget_usd, usd, silent)) : h("p", { class: "empty" }, "Usage is unavailable right now.")),
         breakdown),
       h("div", { class: "grid cols-even" },
         h("div", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Circuit breaker"), h("span", { class: "outcome" }, h("span", { class: "dot " + brDot }), br.tripped ? "Tripped" : "Closed")),
@@ -507,7 +524,7 @@
   async function viewLogs(root, stale) {
     const body = h("tbody");
     const more = h("button", { class: "btn quiet", type: "button", hidden: true }, "Load more");
-    const empty = h("p", { class: "empty", hidden: true }, "No requests match.");
+    const empty = h("p", { class: "empty", hidden: true }, "No natural-language searches match. Only requests to POST /search/nl are logged.");
     const load = async (reset) => {
       if (reset) { logsState.items = []; logsState.cursor = null; body.replaceChildren(); }
       const data = await api("/logs", { query: { fallback: logsState.fallback, q: logsState.q, cursor: logsState.cursor, limit: 25 } });
