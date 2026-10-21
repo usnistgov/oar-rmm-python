@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SI: the stack</title>
+<link rel="stylesheet" href="diagram.css">
+<style>
+  .canvas { width: 1760px; }
+  .layer { margin-top: 38px; }
+  .layer > .eyebrow { margin-bottom: 14px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+  .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 26px; }
+  .arrows { display: grid; gap: 26px; margin: 4px 0; }
+  .arrows.two { grid-template-columns: 1fr 1fr; } .arrows.three { grid-template-columns: 1fr 1fr 1fr; }
+  .arrows .down { height: 40px; }
+  .arrows .both { display: flex; justify-content: center; }
+
+  .who h2 { margin-bottom: 8px; }
+  .who p { font-size: 19px; }
+  .who .chips { margin-top: 16px; }
+  .browser { display: flex; gap: 22px; align-items: flex-start; }
+  .win { flex: none; width: 56px; height: 44px; border: 2px solid var(--ink); border-radius: 9px; position: relative; margin-top: 4px; }
+  .win::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 2px; background: var(--ink); }
+  .win::after { content: ""; position: absolute; left: 8px; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--ink); box-shadow: 8px 0 0 var(--ink); }
+
+  .door { padding: 0; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+  .door > div { padding: 26px 30px; }
+  .door > div + div { border-left: 1.5px solid var(--line); }
+  .door h3 { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .door p { font-size: 18px; }
+
+  .api { border-width: 2px; border-color: var(--ink); padding: 30px 34px 34px; }
+  .api > .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 22px; }
+  .api .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+  .side { border-radius: 22px; background: var(--soft); padding: 22px 26px; }
+  .side h3 { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; }
+  .route { display: flex; align-items: baseline; gap: 14px; padding: 7px 0; font-size: 17px; }
+  .route .mono { color: var(--ink); font-size: 15px; min-width: 205px; }
+  .route span:last-child { color: var(--mute); }
+  .engine { margin-top: 24px; border: 1.5px dashed #b4b4ba; border-radius: 22px; padding: 22px 26px 26px; }
+  .engine .eyebrow { margin-bottom: 16px; display: flex; align-items: center; gap: 10px; }
+  .parts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 34px; }
+  .part { position: relative; border: 1.5px solid var(--line); border-radius: 18px; padding: 16px 16px 18px; background: #fff; }
+  .part:not(:last-child)::after { content: ""; position: absolute; right: -25px; top: 50%; width: 9px; height: 9px; border-right: 2px solid var(--ink); border-top: 2px solid var(--ink); transform: translateY(-50%) rotate(45deg); }
+  .part b { display: block; font-size: 17px; margin-bottom: 4px; }
+  .part span { font-size: 14.5px; line-height: 1.35; color: var(--mute); display: block; }
+
+  .svc h3 { margin-bottom: 8px; display: flex; align-items: center; gap: 11px; }
+  .svc p { font-size: 17px; margin-bottom: 8px; }
+  .svc ul { list-style: none; padding: 0; }
+  .svc li { font-size: 16px; color: var(--mute); padding: 3px 0; }
+  .svc li b { color: var(--ink); font-weight: 600; }
+  .built { margin-top: 38px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .built .eyebrow { margin-right: 6px; }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <h1>The stack</h1>
+  <p class="lede">How the pieces fit together, from the visitor’s browser to the database.</p>
+
+  <div class="layer">
+    <div class="eyebrow">Who uses it</div>
+    <div class="two who">
+      <div class="card"><div class="browser"><div class="win"></div><div>
+        <h2>Visitors</h2>
+        <p>Use the Science Data Portal in a web browser and ask questions in plain English.</p>
+        <div class="chips"><span class="chip"><i class="dot a"></i>Next step: connect the portal’s search box</span></div>
+      </div></div></div>
+      <div class="card"><div class="browser"><div class="win"></div><div>
+        <h2>Admins</h2>
+        <p>Use the admin console, a password-protected web page, to watch, switch off and tune the feature.</p>
+        <div class="chips"><span class="chip"><i class="dot g"></i>Built and ready</span></div>
+      </div></div></div>
+    </div>
+  </div>
+
+    <div class="eyebrow" style="margin-top:34px">The front door · reverse proxy</div>
+  <div class="arrows two" style="margin-top:12px"><div class="both"><div class="down"></div></div><div class="both"><div class="down"></div></div></div>
+
+  <div class="layer" style="margin-top:0">
+    <div class="card door">
+      <div><h3><i class="dot g"></i>Public paths</h3><p>Anything under <span class="mono" style="color:var(--ink)">/rmm/…</span> is passed through to the API.</p></div>
+      <div><h3><i class="dot r"></i>Private paths</h3><p>Anything under <span class="mono" style="color:var(--ink)">/admin/…</span> must be limited to the internal network or VPN. This is a proxy rule set up at deployment.</p></div>
+    </div>
+  </div>
+
+    <div class="eyebrow" style="margin-top:34px">The application</div>
+  <div class="arrows two" style="margin-top:12px"><div class="both"><div class="down"></div></div><div class="both"><div class="down"></div></div></div>
+
+  <div class="layer" style="margin-top:0">
+    <div class="card api">
+      <div class="head"><h2>The RMM API</h2><span class="mono">Python · FastAPI</span></div>
+      <div class="sides">
+        <div class="side">
+          <h3><i class="dot g"></i>Public side</h3>
+          <div class="route"><span class="mono">POST /search/nl</span><span>ask in plain English</span></div>
+          <div class="route"><span class="mono">GET /search/nl/status</span><span>is the feature on?</span></div>
+          <div class="route"><span class="mono">GET /records …</span><span>normal search, unchanged</span></div>
+        </div>
+        <div class="side">
+          <h3><i class="dot r"></i>Private side (needs the admin key)</h3>
+          <div class="route"><span class="mono">/admin/si/ui/</span><span>the console page</span></div>
+          <div class="route"><span class="mono">/admin/si/…</span><span>status, stats, logs, blocklist, limits, on/off</span></div>
+        </div>
+      </div>
+      <div class="engine">
+        <div class="eyebrow"><i class="dot k"></i>The SI engine · what runs for each question</div>
+        <div class="parts">
+          <div class="part"><b>Guards</b><span>Switch, blocklist, limits, budget</span></div>
+          <div class="part"><b>Translator</b><span>Asks the AI, with a time limit</span></div>
+          <div class="part"><b>Validator</b><span>Checks the AI’s answer</span></div>
+          <div class="part"><b>Query builder</b><span>Makes the safe database query</span></div>
+          <div class="part"><b>Executor</b><span>Runs the search</span></div>
+          <div class="part"><b>Logger</b><span>Writes the diary entry</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+    <div class="eyebrow" style="margin-top:34px">What it talks to</div>
+  <div class="arrows three" style="margin-top:12px"><div class="both"><div class="down"></div></div><div class="both"><div class="down"></div></div><div class="both"><div class="down"></div></div></div>
+
+  <div class="layer" style="margin-top:0">
+    <div class="three">
+      <div class="card svc">
+        <h3>MongoDB</h3>
+        <p>The database that already holds the data.</p>
+        <ul><li><b>Reads</b> your existing records. SI never changes them.</li><li><b>Reads and writes</b> seven new notebooks: switch, ban list, tallies, spending, health, diary and change log.</li></ul>
+      </div>
+      <div class="card svc">
+        <h3>The AI provider</h3>
+        <p>OpenAI (gpt-4o-mini by default), over HTTPS.</p>
+        <ul><li>Only the <b>translator</b> ever talks to it.</li><li>A built-in <b>fake provider</b> is used for development and tests, so tests never call a real AI.</li></ul>
+      </div>
+      <div class="card svc">
+        <h3>Configuration</h3>
+        <p>Where the settings come from.</p>
+        <ul><li>Environment variables, <span class="mono">app/.env</span>, or the <b>oar-config</b> server.</li><li>Secrets live here and nowhere else.</li></ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="built"><span class="eyebrow">Built with</span><span class="chip">Python</span><span class="chip">FastAPI</span><span class="chip">pydantic</span><span class="chip">MongoDB</span><span class="chip">Plain HTML, CSS and JavaScript for the console</span></div>
+</div>
+<script>
+  const c = document.querySelector('.canvas');
+  document.documentElement.dataset.w = c.offsetWidth;
+  document.documentElement.dataset.h = c.offsetHeight;
+</script>
+</body>
+</html>

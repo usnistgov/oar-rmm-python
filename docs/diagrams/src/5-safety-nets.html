@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SI: the safety nets</title>
+<link rel="stylesheet" href="diagram.css">
+<style>
+  .canvas { width: 1760px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 52px; }
+  .net { padding: 34px 38px 30px; }
+  .net .head { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+  .net h2 { font-size: 30px; }
+  .net .sub { font-size: 19px; margin-bottom: 18px; }
+  .net ul { list-style: none; padding: 0; }
+  .net li { display: flex; gap: 14px; align-items: flex-start; padding: 11px 0; border-top: 1.5px solid var(--line); font-size: 18.5px; line-height: 1.4; color: var(--ink); }
+  .net li .dot { margin-top: 8px; }
+  .net li span { color: var(--mute); }
+  .net li b { font-weight: 650; }
+  .auto { margin-top: 14px; border-radius: 18px; background: var(--soft); padding: 16px 20px; }
+  .auto .eyebrow { margin-bottom: 8px; display: flex; align-items: center; gap: 9px; }
+  .auto ul { margin: 0; }
+  .auto li { border-top: 0; padding: 4px 0; font-size: 17.5px; }
+  .auto li .dot { margin-top: 8px; }
+  .legend { margin-top: 34px; font-size: 16px; color: var(--mute); }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <h1>The safety nets</h1>
+  <p class="lede">Four layers that keep the feature switched-off-able, affordable, private and locked down.</p>
+
+  <div class="grid">
+    <div class="card net">
+      <div class="head"><div class="num">1</div><h2>The off-switch</h2></div>
+      <p class="sub">One button turns the whole feature off, and visitors just get normal search.</p>
+      <ul>
+        <li><i class="dot k"></i><div><b>Admins flip it</b> in the console, or operations set <span class="mono" style="color:var(--ink)">SI_ENABLED=false</span>. Every server obeys within about 5 seconds.</div></li>
+        <li><i class="dot k"></i><div><b>If the switch can’t be read,</b> the system assumes it is off.</div></li>
+      </ul>
+      <div class="auto">
+        <div class="eyebrow"><i class="dot a"></i>It also switches itself off when</div>
+        <ul>
+          <li><i class="dot a"></i><div>AI errors pass <b>50%</b> over 5 minutes</div></li>
+          <li><i class="dot a"></i><div>A daily or monthly <b>budget</b> is used up</div></li>
+          <li><i class="dot a"></i><div>Traffic spikes above <b>600</b> requests a minute</div></li>
+        </ul>
+        <p style="font-size:16.5px;margin-top:8px">After an automatic switch-off, a person must turn it back on.</p>
+      </div>
+    </div>
+
+    <div class="card net">
+      <div class="head"><div class="num">2</div><h2>Limits against abuse</h2></div>
+      <p class="sub">Protects the AI bill and keeps one visitor from crowding out everyone else.</p>
+      <ul>
+        <li><i class="dot k"></i><div><b>10 questions a minute</b> per visitor, and <b>120</b> overall.</div></li>
+        <li><i class="dot k"></i><div><b>Blocked visitors</b> are skipped before any money is spent.</div></li>
+        <li><i class="dot k"></i><div>Questions are cut to <b>300 characters</b>, with odd control characters removed.</div></li>
+        <li><i class="dot k"></i><div>The AI gets <b>one attempt</b> and <b>8 seconds</b>, with at most 4 calls at once per server.</div></li>
+        <li><i class="dot k"></i><div><b>Spending caps:</b> $5 a day and $100 a month, with a warning at 80%.</div></li>
+      </ul>
+    </div>
+
+    <div class="card net">
+      <div class="head"><div class="num">3</div><h2>A locked admin door</h2></div>
+      <p class="sub">Admin tools live at a separate, private address.</p>
+      <ul>
+        <li><i class="dot k"></i><div><b>The key is never stored,</b> only a fingerprint of it. If no key is set up, the door does not exist (it answers “not found”).</div></li>
+        <li><i class="dot k"></i><div><b>Five wrong tries</b> lock that visitor out for 15 minutes.</div></li>
+        <li><i class="dot k"></i><div>Meant to be reachable <b>only from the internal network or VPN</b>, with an optional address allow-list in the app too.</div></li>
+        <li><i class="dot k"></i><div><b>Every change is written</b> to the change log: who, what, when.</div></li>
+        <li><i class="dot k"></i><div>The console <b>forgets your key</b> after 15 idle minutes, and never saves it.</div></li>
+      </ul>
+    </div>
+
+    <div class="card net">
+      <div class="head"><div class="num">4</div><h2>Privacy</h2></div>
+      <p class="sub">We keep only what we need to run and improve the feature.</p>
+      <ul>
+        <li><i class="dot k"></i><div>Visitors are a <b>scrambled ID</b>, never their IP address. The scrambling uses a secret, so it can’t be reversed from the database.</div></li>
+        <li><i class="dot k"></i><div><b>Emails and phone numbers</b> are removed from saved questions.</div></li>
+        <li><i class="dot k"></i><div>Diary entries <b>delete themselves after 90 days.</b></div></li>
+        <li><i class="dot k"></i><div>If the feature is <b>off in the environment,</b> nothing about a visit is stored.</div></li>
+        <li><i class="dot k"></i><div><b>Secrets are never written to logs</b> or shown in the console.</div></li>
+      </ul>
+    </div>
+  </div>
+
+  <p class="legend">Numbers shown are the defaults. Admins can change most limits in the console.</p>
+</div>
+<script>
+  const c = document.querySelector('.canvas');
+  document.documentElement.dataset.w = c.offsetWidth;
+  document.documentElement.dataset.h = c.offsetHeight;
+</script>
+</body>
+</html>

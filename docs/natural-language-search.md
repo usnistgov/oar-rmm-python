@@ -9,6 +9,21 @@ normal full-text results.
 SI is **off by default**, can be switched off instantly for every worker, and
 every request is logged and monitored.
 
+## Diagrams
+
+Plain-language pictures of the system. Sources and a render script are in
+[diagrams/](diagrams/) (`./diagrams/build.sh` regenerates the PNGs with Chrome).
+
+![The journey of a question](diagrams/1-journey.png)
+
+![The stack](diagrams/2-stack.png)
+
+![What we store, and why](diagrams/3-storage.png)
+
+![Why the AI can't break anything](diagrams/4-safe-query.png)
+
+![The safety nets](diagrams/5-safety-nets.png)
+
 ## Architecture
 
 ```

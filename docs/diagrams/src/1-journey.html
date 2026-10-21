@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SI: the journey of a question</title>
+<link rel="stylesheet" href="diagram.css">
+<style>
+  .canvas { width: 1560px; }
+  .journey {
+    display: grid; grid-template-columns: 800px 300px 1fr;
+    row-gap: 38px; margin-top: 58px; align-items: stretch;
+  }
+  .step { position: relative; display: flex; align-items: center; gap: 24px; padding: 22px 28px; }
+  .step::after, .start::after {
+    content: ""; position: absolute; left: 50%; bottom: -27px; width: 11px; height: 11px;
+    border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transform: translateX(-50%) rotate(45deg);
+  }
+  .step .tag { margin-bottom: 4px; }
+  .step h3 { margin-bottom: 5px; }
+  .start { position: relative; display: flex; align-items: center; gap: 24px; background: var(--ink); border-color: var(--ink); padding: 26px 30px; }
+  .start h3 { color: #fff; font-size: 23px; }
+  .start p { color: #d2d2d7; font-size: 19px; margin-top: 6px; }
+  .start::after { border-color: var(--ink); }
+  .step.last::after { border-color: var(--green); }
+  .person { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 2px solid #fff; display: grid; place-items: center; }
+  .person::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: #fff; transform: translateY(-5px); }
+  .person::after { content: ""; position: absolute; width: 26px; height: 12px; border-radius: 13px 13px 0 0; background: #fff; transform: translateY(13px); }
+  .person { position: relative; overflow: hidden; }
+
+  .exit { position: relative; display: flex; align-items: center; padding-left: 24px; }
+  .exit .lab { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; color: var(--mute); white-space: nowrap; padding-right: 14px; }
+  .exit .dash { position: relative; flex: 1; border-top: 2px dashed #b4b4ba; }
+  .exit .dash::after {
+    content: ""; position: absolute; right: -6px; top: -7px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--amber); border: 2px solid #fff; z-index: 2;
+  }
+
+  .safe {
+    grid-column: 3; grid-row: 2 / span 7; display: flex; flex-direction: column; justify-content: center; gap: 18px;
+    background: var(--soft); border: 2px solid var(--ink); border-radius: 30px; padding: 34px 32px;
+  }
+  .safe h2 { font-size: 30px; }
+  .safe p { font-size: 18px; }
+  .safe .shield { display: flex; align-items: center; gap: 10px; }
+  .safe .sep { height: 1.5px; background: var(--line); }
+
+  .end { display: flex; align-items: center; gap: 24px; border-color: var(--green); border-width: 2px; padding: 24px 28px; }
+  .end h3 { margin-bottom: 12px; font-size: 23px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 9px; }
+  .diary { margin-top: 56px; display: flex; align-items: center; gap: 18px; padding: 22px 30px; }
+  .diary p { font-size: 18px; color: var(--ink); }
+  .diary p span { color: var(--mute); }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <h1>What happens when someone<br>asks a question</h1>
+  <p class="lede">Every step has a safe way out. If anything is off, the visitor simply gets normal search results, and never an error.</p>
+
+  <div class="journey">
+    <div class="card start" style="grid-column:1">
+      <div class="person"></div>
+      <div><h3>A visitor types a question</h3><p>“datasets about entropy from 2019 to 2023 by Jane Doe”</p></div>
+    </div>
+    <div></div><div></div>
+
+    <div class="card step" style="grid-column:1">
+      <div class="num">1</div>
+      <div><div class="eyebrow tag">Gatekeeper</div><h3>Is the feature switched on?</h3><p>One shared off-switch for every server, checked first.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>Switched off</span><span class="dash"></span></div>
+
+    <div class="card step" style="grid-column:1">
+      <div class="num">2</div>
+      <div><div class="eyebrow tag">Gatekeeper</div><h3>Is this visitor blocked?</h3><p>Admins can block abusive visitors.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>Blocked</span><span class="dash"></span></div>
+
+    <div class="card step" style="grid-column:1">
+      <div class="num">3</div>
+      <div><div class="eyebrow tag">Gatekeeper</div><h3>Are they asking too often?</h3><p>Limits per visitor and for everyone together.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>Too many requests</span><span class="dash"></span></div>
+
+    <div class="card step" style="grid-column:1">
+      <div class="num">4</div>
+      <div><div class="eyebrow tag">Gatekeeper</div><h3>Is there budget left?</h3><p>Daily and monthly spending caps for the AI.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>Out of budget</span><span class="dash"></span></div>
+
+    <div class="card step" style="grid-column:1">
+      <div class="num">5</div>
+      <div><div class="eyebrow tag">The AI</div><h3>The AI translates the question</h3><p>Plain English becomes a short, structured filter. One attempt, 8-second limit.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>AI down or too slow</span><span class="dash"></span></div>
+
+    <div class="card step" style="grid-column:1">
+      <div class="num">6</div>
+      <div><div class="eyebrow tag">Our checkpoint</div><h3>We check the AI’s answer</h3><p>Only approved fields and actions pass. Anything else is thrown away.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>Answer not valid</span><span class="dash"></span></div>
+
+    <div class="card step last" style="grid-column:1">
+      <div class="num">7</div>
+      <div><div class="eyebrow tag">Our code</div><h3>We search the data</h3><p>Our own code builds the database query and runs it.</p></div>
+    </div>
+    <div class="exit" style="grid-column:2"><span class="lab"><i class="dot a"></i>Nothing found</span><span class="dash"></span></div>
+
+    <div class="safe">
+      <div class="shield"><i class="dot a"></i><span class="eyebrow">The safe exit</span></div>
+      <h2>Normal search results</h2>
+      <p>The same results visitors get today, so nobody is ever left with an error because of this feature.</p>
+      <div class="sep"></div>
+      <p>The reply says why it fell back (for example “switched off” or “rate limited”), so the portal can explain it.</p>
+    </div>
+  </div>
+
+  <div style="height:8px"></div>
+  <div class="card end" style="width:800px; margin-top:34px; position:relative">
+    <i class="dot g" style="width:16px;height:16px"></i>
+    <div>
+      <div class="eyebrow" style="margin-bottom:6px">The happy path</div>
+      <h3>Results, plus a plain-English summary of what we understood</h3>
+      <div class="chips"><span class="chip"><b>Topic</b> entropy</span><span class="chip"><b>Type</b> Datasets</span><span class="chip"><b>Author</b> Jane Doe</span><span class="chip"><b>Years</b> 2019 – 2023</span></div>
+    </div>
+  </div>
+
+  <div class="card soft diary">
+    <i class="dot k"></i>
+    <p><b>Every request is written to a diary</b> <span>— what was asked (private details removed), how it was understood, what it cost and how long it took.</span></p>
+  </div>
+</div>
+<script>
+  const c = document.querySelector('.canvas');
+  document.documentElement.dataset.w = c.offsetWidth;
+  document.documentElement.dataset.h = c.offsetHeight;
+</script>
+</body>
+</html>
