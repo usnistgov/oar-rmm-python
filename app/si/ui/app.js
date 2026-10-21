@@ -203,8 +203,8 @@
       } finally { button.disabled = false; }
     } },
       h("input", { type: "text", name: "username", value: "si-admin", autocomplete: "username", class: "sr", tabindex: "-1", "aria-hidden": "true" }),
-      h("h1", {}, "SI Admin"),
-      h("p", { class: "sub" }, "Enter the admin key to continue."),
+      h("h1", {}, "Super Intelligence"),
+      h("p", { class: "sub" }, ""),
       input, button, error);
     app.replaceChildren(h("div", { class: "login" }, form));
     input.focus();
