@@ -8,6 +8,8 @@ Field ``kind`` selects how a condition is compiled:
 
 - ``scalar``   plain/array-of-scalar field        -> ``{path: ...}``
 - ``subarray`` array of sub-documents (``topic``) -> ``{parent: {$elemMatch: {child: ...}}}``
+- ``any``      virtual field: matches if ANY of ``paths`` (other fields of the same
+               collection) matches -> ``{$or: [...]}``
 """
 from typing import Dict, List, Optional
 
@@ -33,6 +35,7 @@ class FieldSpec:
         child: Optional[str] = None,
         values: Optional[Dict[str, str]] = None,
         description: str = "",
+        paths: Optional[List[str]] = None,
     ):
         self.label = label
         self.ops = tuple(ops)
@@ -42,15 +45,21 @@ class FieldSpec:
         # Closed vocabulary: stored value -> friendly name. None means free text.
         self.values = values
         self.description = description
+        self.paths = tuple(paths or ())
 
 
 _ALL_OPS = ["contains", "equals", "in"]
 
 COLLECTIONS: Dict[str, Dict[str, FieldSpec]] = {
     "records": {
+        "subject": FieldSpec(
+            "Topic", ["contains"], kind="any",
+            paths=["title", "description", "keyword", "topic.tag"],
+            description="what the record is about: matches its title, description, keywords or research topics",
+        ),
         "topic.tag": FieldSpec(
             "Topic", _ALL_OPS, kind="subarray", parent="topic", child="tag",
-            description="research topic / theme tag",
+            description="official NIST research-topic label (a fixed vocabulary; use only when the user asks for a topic or theme by name)",
         ),
         "keyword": FieldSpec("Keyword", _ALL_OPS, description="author-supplied keyword"),
         "title": FieldSpec("Title", ["contains", "equals"], description="words in the title"),

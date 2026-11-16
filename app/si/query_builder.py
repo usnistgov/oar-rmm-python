@@ -42,11 +42,18 @@ def _value_expr(clause: FilterClause, spec: cfg.FieldSpec) -> Any:
     return {"$in": values}
 
 
-def _clause_query(clause: FilterClause, spec: cfg.FieldSpec) -> Dict[str, Any]:
+def _field_condition(name: str, clause: FilterClause, spec: cfg.FieldSpec) -> Dict[str, Any]:
     expr = _value_expr(clause, spec)
     if spec.kind == "subarray":
         return {spec.parent: {"$elemMatch": {spec.child: expr}}}
-    return {clause.field: expr}
+    return {name: expr}
+
+
+def _clause_query(clause: FilterClause, spec: cfg.FieldSpec, fields: Dict[str, cfg.FieldSpec]) -> Dict[str, Any]:
+    if spec.kind == "any":
+        # Same value against each listed field; any one matching is enough.
+        return {"$or": [_field_condition(name, clause, fields[name]) for name in spec.paths]}
+    return _field_condition(clause.field, clause, spec)
 
 
 def _date_query(collection: str, start: date, end: date) -> Dict[str, Any]:
@@ -78,7 +85,7 @@ def build_mongo_query(flt: NL2FilterRequest) -> Dict[str, Any]:
     date window (if any) is always ANDed with it.
     """
     fields = cfg.fields_for(flt.collection)
-    clauses: List[Dict[str, Any]] = [_clause_query(c, fields[c.field]) for c in flt.filters]
+    clauses: List[Dict[str, Any]] = [_clause_query(c, fields[c.field], fields) for c in flt.filters]
     parts: List[Dict[str, Any]] = []
     if len(clauses) == 1:
         parts.append(clauses[0])

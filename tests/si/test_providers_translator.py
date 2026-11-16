@@ -26,7 +26,7 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(out.model.dateRange.end.year, 2023)
         fields = {c.field: c for c in out.model.filters}
         self.assertEqual(fields["contactPoint.fn"].value, ["Jack Smith", "Jane Doe"])
-        self.assertEqual(fields["topic.tag"].value, "entropy")
+        self.assertEqual(fields["subject"].value, "entropy")
 
     def test_deterministic(self):
         a = FakeProvider().translate("about entropy", {"system_prompt": "x"}).text

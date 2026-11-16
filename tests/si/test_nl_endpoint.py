@@ -69,7 +69,7 @@ class TestSuccess(NLEndpointCase):
         doc = self.last_log()
         self.assertEqual(doc["provider"], "fake")
         self.assertEqual(doc["model"], "fake-1")
-        self.assertEqual(doc["prompt_version"], "nl2filter_v1")
+        self.assertEqual(doc["prompt_version"], "nl2filter_v2")
         self.assertTrue(doc["validation_ok"])
         self.assertIsNone(doc["fallback"])
         self.assertEqual(doc["result_count"], 3)

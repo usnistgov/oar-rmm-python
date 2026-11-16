@@ -51,7 +51,7 @@ query_log (every request, including blocked and switched-off ones)
 | `query_builder.py` | Validated filter -> Mongo query |
 | `interpretation.py` | Validated filter -> `[{label, value}]` shown to the user |
 | `providers/` | `LLMProvider` protocol, `OpenAIProvider`, `FakeProvider`. The only code that talks to an LLM. |
-| `prompts/nl2filter_v1.txt` | System prompt; its version is logged with every request |
+| `prompts/nl2filter_v2.txt` | System prompt (v1 is kept for reference); its version is logged with every request |
 | `translator.py` | Timeout, concurrency cap, query sanitising |
 | `control.py` | Kill switch state and runtime limits (MongoDB, cached in-process) |
 | `guards.py`, `ratelimit.py`, `usage.py`, `blocklist.py`, `breaker.py` | Abuse protection |
@@ -114,7 +114,7 @@ Set through the usual settings mechanism (`app/.env` or the environment).
 | `SI_LLM_MAX_CONCURRENCY` | `4` | Concurrent LLM calls per worker |
 | `SI_LLM_MAX_OUTPUT_TOKENS` | `400` | |
 | `SI_PRICE_IN_PER_MTOK` / `SI_PRICE_OUT_PER_MTOK` | `0.15` / `0.60` | USD per million tokens, used for cost estimates |
-| `SI_PROMPT_VERSION` | `nl2filter_v1` | File name under `app/si/prompts/` |
+| `SI_PROMPT_VERSION` | `nl2filter_v2` | File name under `app/si/prompts/` |
 | `IP_HASH_SALT` | empty | **Required.** Secret salt for client hashing. SI stays off without it. |
 | `SI_TRUSTED_PROXY_HOPS` | `0` | Number of reverse proxies whose `X-Forwarded-For` entry is trusted |
 | `SI_LOG_RETENTION_DAYS` | `90` | TTL for `si_query_log` |
@@ -345,7 +345,7 @@ and is not subject to the TTL.
 
 - New searchable field: add one `FieldSpec` entry in `schema_config.py`.
   Validation, query building, interpretation and the prompt follow.
-- New prompt: add `prompts/nl2filter_v2.txt` and set `SI_PROMPT_VERSION`.
+- New prompt: add `prompts/nl2filter_v3.txt` and set `SI_PROMPT_VERSION`.
 - New provider: implement `LLMProvider.translate` and register it in
   `providers/__init__.py`.
 

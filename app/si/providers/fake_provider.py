@@ -58,7 +58,7 @@ class FakeProvider:
         lowered = query.lower()
         about = _ABOUT.search(query)
         if about:
-            filters.append({"topic.tag": {"contains": about.group(1).strip()}})
+            filters.append({"subject": {"contains": about.group(1).strip()}})
         types = []
         if re.search(r"\b(datasets?|data)\b", lowered):
             types.append("DataPublication")

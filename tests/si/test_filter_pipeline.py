@@ -125,6 +125,43 @@ class TestQueryBuilder(unittest.TestCase):
         self.assertEqual(q["$and"][-1]["modified"]["$lte"], "2023-12-31T23:59:59.999999")
 
 
+class TestSubjectField(unittest.TestCase):
+    def build(self, value):
+        out = _validate({"filters": [{"subject": {"contains": value}}]})
+        self.assertTrue(out.ok, out.errors)
+        return build_mongo_query(out.model)
+
+    def test_matches_any_of_title_description_keyword_and_topic(self):
+        query = self.build("entropy")["$and"][0]
+        branches = query["$or"]
+        self.assertEqual(len(branches), 4)
+        self.assertEqual({next(iter(b)) for b in branches}, {"title", "description", "keyword", "topic"})
+        topic = [b for b in branches if "topic" in b][0]
+        self.assertIn("$elemMatch", topic["topic"])
+
+    def test_value_is_escaped_in_every_branch(self):
+        query = self.build("a.*(b)+")["$and"][0]
+        patterns = []
+        for branch in query["$or"]:
+            node = branch["topic"]["$elemMatch"]["tag"] if "topic" in branch else next(iter(branch.values()))
+            patterns.append(node["$regex"])
+        self.assertEqual(set(patterns), {r"a\.\*\(b\)\+"})
+
+    def test_only_contains_is_allowed(self):
+        self.assertFalse(_validate({"filters": [{"subject": {"equals": "x"}}]}).ok)
+        self.assertFalse(_validate({"filters": [{"subject": {"in": ["x"]}}]}).ok)
+
+    def test_stays_within_the_safe_operator_list(self):
+        assert_safe_query(self.build("entropy"))
+
+    def test_combines_with_type_and_dates_and_renders_as_topic(self):
+        out = _validate({"filters": [{"subject": {"contains": "entropy"}}, {"@type": {"in": ["DataPublication"]}}],
+                         "dateRange": {"start": "2019-01-01", "end": "2023-12-31"}})
+        self.assertTrue(out.ok, out.errors)
+        self.assertEqual(len(build_mongo_query(out.model)["$and"]), 2)
+        self.assertIn({"label": "Topic", "value": "entropy"}, render_interpretation(out.model))
+
+
 class TestInterpretation(unittest.TestCase):
     def test_example(self):
         rendered = render_interpretation(_validate(GOOD).model)
