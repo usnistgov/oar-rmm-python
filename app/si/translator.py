@@ -8,7 +8,7 @@ from typing import Optional
 
 from app.config import settings
 from app.si import schema_config
-from app.si.providers.base import LLMProvider, ProviderError, ProviderResult
+from app.si.providers.base import LLMProvider, ProviderError, ProviderResult, scrub
 
 PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -22,9 +22,10 @@ _slots_lock = threading.Lock()
 class TranslationError(Exception):
     """The LLM could not produce text (maps to fallback ``llm_unavailable``)."""
 
-    def __init__(self, error_class: str):
+    def __init__(self, error_class: str, detail: Optional[str] = None):
         super().__init__(error_class)
         self.error_class = error_class
+        self.detail = detail  # scrubbed, for admins and logs only
 
 
 def load_system_prompt(version: str) -> str:
@@ -70,7 +71,7 @@ def translate(query: str, provider: LLMProvider, prompt_version: Optional[str] =
     }
     slots = _get_slots()
     if not slots.acquire(blocking=False):
-        raise TranslationError("ConcurrencyLimit")
+        raise TranslationError("ConcurrencyLimit", "too many model calls already in flight on this server")
 
     def _call() -> ProviderResult:
         try:
@@ -86,8 +87,8 @@ def translate(query: str, provider: LLMProvider, prompt_version: Optional[str] =
     try:
         return future.result(timeout=settings.SI_LLM_TIMEOUT_S)
     except FutureTimeout:
-        raise TranslationError("Timeout")
-    except ProviderError:
-        raise TranslationError("ProviderError")
+        raise TranslationError("Timeout", "no answer within %s s" % settings.SI_LLM_TIMEOUT_S)
+    except ProviderError as exc:
+        raise TranslationError("ProviderError", exc.describe())
     except Exception as exc:
-        raise TranslationError(type(exc).__name__)
+        raise TranslationError(type(exc).__name__, scrub("%s: %s" % (type(exc).__name__, exc)))

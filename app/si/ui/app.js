@@ -499,6 +499,7 @@
       ["Estimated cost", item.est_cost_usd ? fmtUsd(item.est_cost_usd) : null], ["Error", item.error_class], ["Stopped by", item.blocked_reason],
     ].filter(([, v]) => v != null && v !== "");
     const blocks = [];
+    if (item.error_detail) blocks.push(h("h3", {}, "What went wrong"), h("pre", {}, item.error_detail));
     if (item.generated_filter) blocks.push(h("h3", {}, "Understood as"), h("pre", {}, JSON.stringify(item.generated_filter, null, 2)));
     if (item.validation_errors && item.validation_errors.length) blocks.push(h("h3", {}, "Rejected because"), h("pre", {}, item.validation_errors.join("\n")));
     if (item.raw_llm_output) blocks.push(h("h3", {}, "Model output"), h("pre", {}, item.raw_llm_output));

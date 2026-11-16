@@ -19,13 +19,14 @@ _PHONE = re.compile(r"(?<![\d.])(?:\+?\d{1,3}[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-
 USER_AGENT_MAX = 200
 RAW_OUTPUT_MAX = 2000
 ERROR_MAX = 10
+ERROR_DETAIL_MAX = 600
 
 FIELDS = (
     "timestamp", "request_id", "client_ip_hash", "user_agent", "query_text",
     "prompt_version", "provider", "model", "tokens_in", "tokens_out", "est_cost_usd",
     "llm_latency_ms", "total_latency_ms", "raw_llm_output", "validation_ok",
     "validation_errors", "generated_filter", "result_count", "fallback",
-    "error_class", "blocked_reason",
+    "error_class", "blocked_reason", "error_detail",
 )
 
 
@@ -63,6 +64,7 @@ def build_doc(max_query_length: int, **fields: Any) -> Dict[str, Any]:
     doc["query_text"] = truncate(redact(doc["query_text"]), max_query_length)
     doc["raw_llm_output"] = truncate(redact(doc["raw_llm_output"]), RAW_OUTPUT_MAX)
     doc["generated_filter"] = redact_deep(doc["generated_filter"])
+    doc["error_detail"] = truncate(redact(doc["error_detail"]), ERROR_DETAIL_MAX)
     errors: List[str] = doc["validation_errors"] or []
     doc["validation_errors"] = [redact(e)[:200] for e in errors[:ERROR_MAX]]
     for counter in ("tokens_in", "tokens_out", "result_count"):

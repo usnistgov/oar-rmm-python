@@ -13,7 +13,7 @@ from app.config import settings
 from app.si import breaker, control, executor, guards, interpretation, query_log, translator, usage, validator
 from app.si.models import NLSearchBody
 from app.si.providers import get_provider
-from app.si.providers.base import ProviderError
+from app.si.providers.base import ProviderError, scrub
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,8 @@ def _structured(query: str, body: NLSearchBody, ip_hash: str, limits: control.Li
         res = translator.translate(query, get_provider())
     except (translator.TranslationError, ProviderError) as exc:
         error_class = getattr(exc, "error_class", type(exc).__name__)
-        log.update(fallback="llm_unavailable", error_class=error_class,
+        detail = getattr(exc, "detail", None)
+        log.update(fallback="llm_unavailable", error_class=error_class, error_detail=detail,
                    llm_latency_ms=int((time.monotonic() - llm_started) * 1000))
         _record_llm_failure(error_class, limits)
         return None
@@ -74,7 +75,8 @@ def _structured(query: str, body: NLSearchBody, ip_hash: str, limits: control.Li
     try:
         result = executor.run_structured(outcome.model, body.page, body.size)
     except Exception as exc:
-        log.update(fallback="llm_unavailable", error_class=type(exc).__name__)
+        log.update(fallback="llm_unavailable", error_class=type(exc).__name__,
+                   error_detail=scrub("%s: %s" % (type(exc).__name__, exc)))
         logger.error("SI structured query failed, falling back: %s", type(exc).__name__)
         return None
     if not result.get("ResultCount"):
@@ -104,7 +106,8 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
             attempt = _structured(query, body, ip_hash, limits, log)
         except Exception as exc:  # SI must never be the reason a search fails
             logger.exception("SI unexpected failure, falling back")
-            log.update(fallback="llm_unavailable", error_class=type(exc).__name__)
+            log.update(fallback="llm_unavailable", error_class=type(exc).__name__,
+                       error_detail=scrub("%s: %s" % (type(exc).__name__, exc)))
             attempt = None
         if attempt:
             result, interp = attempt
@@ -117,13 +120,19 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
         log["error_class"] = log.get("error_class") or type(exc).__name__
         raise
     finally:
+        if log.get("error_detail"):
+            # Defence in depth: whatever a provider wrote, remove our configured secrets again.
+            log["error_detail"] = scrub(log["error_detail"], [
+                settings.SI_API_KEY.get_secret_value(), settings.IP_HASH_SALT.get_secret_value(),
+            ])
         log["total_latency_ms"] = int((time.monotonic() - started) * 1000)
         if collect:
             query_log.write(query_log.build_doc(limits.max_query_length, **log))
         fallback = log.get("fallback")
         query_log.log_event(
             "si_request", request_id, fallback=fallback, blocked_reason=log.get("blocked_reason"),
-            error_class=log.get("error_class"), result_count=log.get("result_count"),
+            error_class=log.get("error_class"), error_detail=log.get("error_detail"),
+            result_count=log.get("result_count"),
             total_latency_ms=log["total_latency_ms"], llm_latency_ms=log.get("llm_latency_ms"),
             tokens_in=log.get("tokens_in"), tokens_out=log.get("tokens_out"),
             prompt_version=log["prompt_version"], client_ip_hash=ip_hash if collect else None,

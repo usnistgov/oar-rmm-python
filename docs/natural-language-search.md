@@ -311,7 +311,10 @@ the client address (never the address; IPv6 clients are grouped by /64), truncat
 the max length and redacted of obvious emails and phone numbers, prompt
 version, provider/model, token and cost estimates, latencies, truncated raw
 model output (also redacted), validation result, the validated filter, result
-count, fallback and error class. Documents expire after `SI_LOG_RETENTION_DAYS`
+count, fallback, error class and, when the model call fails, a short error
+detail (the HTTP status and the provider's message, with keys and tokens
+removed and the text truncated). The detail is visible only in the admin
+console and the server log; it is never returned to API clients. Documents expire after `SI_LOG_RETENTION_DAYS`
 (default 90) through a TTL index; lowering it applies at the next start.
 Nothing is stored (no query text, user agent or client hash) while SI is off in
 the environment (`SI_ENABLED` not true) or `IP_HASH_SALT` is unset; requests
