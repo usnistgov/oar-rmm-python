@@ -13,8 +13,9 @@ from app.si import schema_config as cfg
 from app.si.models import FilterClause, NL2FilterRequest
 
 SAFE_OPERATORS = frozenset(
-    ["$and", "$or", "$elemMatch", "$regex", "$options", "$in", "$gte", "$lte"]
+    ["$and", "$or", "$elemMatch", "$regex", "$options", "$in", "$gte", "$lte", "$text", "$search"]
 )
+_UNSAFE_PHRASE = re.compile(r"\.\./|\.\.%2f|%00", re.IGNORECASE)
 _END_OF_DAY = "T23:59:59.999999"
 
 
@@ -79,7 +80,7 @@ def assert_safe_query(node: Any) -> None:
 
 
 def build_mongo_query(flt: NL2FilterRequest) -> Dict[str, Any]:
-    """Return ``{"$and": [...]}`` for a validated filter.
+    """Return ``{"$and": [...]}`` for a validated filter (``{}`` if it has no conditions).
 
     Filter clauses are combined by ``flt.logic`` into one sub-condition; the
     date window (if any) is always ANDed with it.
@@ -93,6 +94,44 @@ def build_mongo_query(flt: NL2FilterRequest) -> Dict[str, Any]:
         parts.append({("$or" if flt.logic == "OR" else "$and"): clauses})
     if flt.dateRange is not None:
         parts.append(_date_query(flt.collection, flt.dateRange.start, flt.dateRange.end))
+    if not parts:
+        return {}
     query = {"$and": parts}
     assert_safe_query(query)
     return query
+
+
+def _refine_condition(name: str, values: List[str]) -> Dict[str, Any]:
+    """One facet field's selection: values are ORed, every value is escaped."""
+    alternation = "|".join(re.escape(v) for v in values)
+    if name == "topic.tag":
+        # Facet values are the part before the first ':' ("Physics" covers "Physics: Optics").
+        return {"topic": {"$elemMatch": {"tag": {"$regex": "^(?:%s)(?::|$)" % alternation, "$options": "i"}}}}
+    if name in ("@type", "components.@type"):
+        # Namespace prefixes ("nrdp:DataFile") are hidden from clients, so match with or without one.
+        return {name: {"$regex": "^(?:[^:]*:)?(?:%s)$" % alternation, "$options": "i"}}
+    if name == "keyword":
+        # Stored keywords differ in case and one value may hold several keywords joined by ';',
+        # while clients send single, lower-cased keywords: match a whole keyword, ignoring case.
+        return {name: {"$regex": r"(?:^|;)\s*(?:%s)\s*(?:;|$)" % alternation, "$options": "i"}}
+    if name == "contactPoint.fn":
+        return {name: {"$in": list(values)}}
+    raise ValueError("facet field '%s' is not allowed" % name)
+
+
+def build_refine_conditions(facets: Dict[str, List[str]]) -> Dict[str, Dict[str, Any]]:
+    """Map each selected facet field to its Mongo condition (allow-listed fields only)."""
+    conditions: Dict[str, Dict[str, Any]] = {}
+    for name, values in facets.items():
+        if name not in cfg.REFINE_FACET_FIELDS:
+            raise ValueError("facet field '%s' is not allowed" % name)
+        if values:
+            conditions[name] = _refine_condition(name, values)
+    assert_safe_query(list(conditions.values()))
+    return conditions
+
+
+def fulltext_query(phrase: str) -> Dict[str, Any]:
+    """``$text`` query for the full-text fallback (``{}`` for an empty phrase)."""
+    cleaned = _UNSAFE_PHRASE.sub(" ", phrase or "").strip()
+    return {"$text": {"$search": cleaned}} if cleaned else {}

@@ -24,6 +24,7 @@ BLOCKLIST = "si_blocklist"
 RATE = "si_rate_limit"
 USAGE = "si_usage"
 BREAKER = "si_breaker_buckets"
+CACHE = "si_translation_cache"
 
 _lock = threading.Lock()
 _client: Optional[MongoClient] = None
@@ -84,6 +85,7 @@ def ensure_indexes() -> bool:
         (RATE, [("expireAt", ASCENDING)], {"expireAfterSeconds": 0}),
         (USAGE, [("expireAt", ASCENDING)], {"expireAfterSeconds": 0}),
         (BREAKER, [("expireAt", ASCENDING)], {"expireAfterSeconds": 0}),
+        (CACHE, [("expireAt", ASCENDING)], {"expireAfterSeconds": 0}),
         (BLOCKLIST, [("client_ip_hash", ASCENDING)], {"unique": True}),
         (BLOCKLIST, [("expires_at", ASCENDING)], {"expireAfterSeconds": 0}),
         (AUDIT, [("timestamp", ASCENDING)], {}),

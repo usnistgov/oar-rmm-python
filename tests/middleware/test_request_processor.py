@@ -1,3 +1,4 @@
+import re
 import unittest
 from unittest.mock import patch, MagicMock
 from app.middleware.request_processor import ProcessRequest
@@ -44,6 +45,39 @@ class TestProcessRequest(unittest.TestCase):
         self.assertTrue(hasattr(self.processor, 'field_or_conditions'))
         condition = self.processor.field_or_conditions[0]
         self.assertIn("$or", condition)
+
+    def test_topic_level1_matches_the_first_level_and_always_narrows(self):
+        """topic.level1 is ANDed with the query, even when logicalOp ORs the other fields"""
+        result = self.processor.process_search_params({
+            "searchphrase": "test",
+            "@type": "SRD",
+            "logicalOp": "OR",
+            "keyword": "steel",
+            "topic.level1": "Materials,Physics",
+        })
+        conditions = result["query"]["$and"]
+        self.assertTrue(any("$or" in c for c in conditions))
+        pattern = next(c for c in conditions if "topic" in c)["topic"]["$elemMatch"]["tag"]["$regex"]
+        def matches(tag):
+            return re.search(pattern, tag, re.IGNORECASE) is not None
+
+        self.assertTrue(all(matches(t) for t in ("Materials", "materials: Ceramics", "Physics: Optical physics")))
+        self.assertFalse(any(matches(t) for t in (
+            "Standards: Reference materials", "Nanotechnology: Nanomaterials", "Materials science: Alloys",
+        )))
+
+    def test_keyword_matches_a_whole_keyword_of_a_joined_value(self):
+        """keyword=x finds x on its own and as one keyword of a ';'-joined list"""
+        self.processor._update_map("keyword", "machine learning")
+        single = self.processor.adv_map["keyword"]["$regex"]
+        self.processor.reset_state()
+        self.processor._update_map("keyword", "machine learning,ai")
+        listed = self.processor.field_or_conditions[0]["$or"][0]["keyword"]["$regex"]
+        for pattern in (single, listed):
+            for stored in ("Machine Learning", "Trojan Detection; Machine Learning ;AI", "machine learning;"):
+                self.assertIsNotNone(re.search(pattern, stored, re.IGNORECASE), stored)
+            for stored in ("Machine learning methods", "Adversarial Machine Learning; AI"):
+                self.assertIsNone(re.search(pattern, stored, re.IGNORECASE), stored)
 
     def test_components_type_handling(self):
         """Test components.@type field handling"""

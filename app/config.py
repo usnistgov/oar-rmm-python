@@ -110,10 +110,11 @@ class Settings(BaseSettings):
     SI_LLM_MAX_OUTPUT_TOKENS: int = 400
     SI_PRICE_IN_PER_MTOK: float = 0.15   # USD per 1M input tokens
     SI_PRICE_OUT_PER_MTOK: float = 0.60  # USD per 1M output tokens
-    SI_PROMPT_VERSION: str = "nl2filter_v2"
+    SI_PROMPT_VERSION: str = "nl2filter_v3"
 
     # Runtime limits: defaults here, overridable at runtime via /admin/si/limits.
     SI_RATE_LIMIT_PER_MIN: int = 10
+    SI_REFINE_RATE_LIMIT_PER_MIN: int = 60  # paging/facet/sort requests answered from the cache
     SI_GLOBAL_RATE_LIMIT_PER_MIN: int = 120
     SI_MAX_QUERY_LENGTH: int = 300
     SI_DAILY_TOKEN_BUDGET: int = 1_000_000
@@ -127,6 +128,8 @@ class Settings(BaseSettings):
     SI_BREAKER_TRIP_ON_BUDGET: bool = True
 
     SI_CONTROL_CACHE_TTL_S: float = 5.0
+    SI_TRANSLATION_CACHE_TTL_S: int = 900   # how long an interpreted query is reused
+    SI_FACET_TIME_BUDGET_S: float = 3.0     # total time for exclude-self facet counts
     SI_LOG_RETENTION_DAYS: int = 90
     SI_MONGO_URI: str = ""   # empty: reuse the main connection
     SI_DB_NAME: str = ""     # empty: use DB_NAME

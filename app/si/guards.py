@@ -4,6 +4,7 @@ Order (cheapest first; each short-circuits):
 
 1. kill switch (in-process cache, no I/O on the hot path)
 2. blocklist (first database lookup)
+   -- a translation-cache hit stops here and only passes the looser refine limit --
 3. per-client then global rate limit (also feeds the request-rate anomaly breaker)
 4. budget (enforced before any LLM spend)
 
@@ -32,8 +33,8 @@ class GuardOutcome:
         return self.fallback is None
 
 
-def check(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
-    """Run all guards for one request."""
+def check_gate(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
+    """Kill switch and blocklist. Applies to every request, cached or not."""
     if not control.is_enabled():
         return GuardOutcome("disabled", control.disabled_reason())
 
@@ -43,7 +44,26 @@ def check(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
     except Exception as exc:
         logger.error("SI blocklist check failed: %s", type(exc).__name__)
         return GuardOutcome("disabled", "blocklist_unavailable", type(exc).__name__)
+    return GuardOutcome()
 
+
+def check_refine(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
+    """Looser per-client limit for requests answered from the translation cache.
+
+    Paging, sorting and facet clicks cost no LLM call, so they are not held to
+    the (tight) LLM limit or the budget, but they are still rate limited.
+    """
+    try:
+        if ratelimit.hit("refine", client_ip_hash) > limits.refine_rate_limit_per_min:
+            return GuardOutcome("rate_limited", "rate_limit_refine")
+    except Exception as exc:
+        logger.error("SI refine rate limit check failed: %s", type(exc).__name__)
+        return GuardOutcome("disabled", "rate_limit_unavailable", type(exc).__name__)
+    return GuardOutcome()
+
+
+def check_llm(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
+    """Per-client and global rate limits, the anomaly breaker and the budget (before any LLM call)."""
     try:
         if ratelimit.hit("client", client_ip_hash) > limits.rate_limit_per_min:
             return GuardOutcome("rate_limited", "rate_limit_client")
@@ -66,3 +86,9 @@ def check(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
         return GuardOutcome("disabled", "budget_unavailable", type(exc).__name__)
 
     return GuardOutcome()
+
+
+def check(client_ip_hash: str, limits: control.Limits) -> GuardOutcome:
+    """Run every guard for one request that needs the LLM."""
+    gate = check_gate(client_ip_hash, limits)
+    return gate if not gate.allowed else check_llm(client_ip_hash, limits)

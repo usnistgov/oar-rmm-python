@@ -1,6 +1,7 @@
 """Shared fixtures for SI tests: in-memory Mongo, enabled settings, FakeProvider."""
 import unittest
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import mongomock
@@ -43,3 +44,50 @@ class SITestCase(unittest.TestCase):
     def use_settings(self, **values):
         for name, value in values.items():
             self._stack.enter_context(patch.object(settings, name, value))
+
+
+def _record(ediid, title, types, topics, keywords, fn, components, modified):
+    return {
+        "ediid": ediid, "title": title, "description": "About %s" % title.lower(),
+        "@type": ["nrdp:%s" % t for t in types] + ["nrdp:PublicDataResource"],
+        "topic": [{"tag": t} for t in topics], "keyword": keywords,
+        "contactPoint": {"fn": fn},
+        "components": [{"@type": ["nrdp:%s" % c]} for c in components],
+        "modified": modified,
+    }
+
+
+RECORDS = [
+    _record("e1", "Entropy of alloys", ["DataPublication"], ["Materials: Alloys"], ["entropy", "alloys"],
+            "Jack Smith", ["DataFile", "Subcollection"], "2020-05-01"),
+    _record("e2", "Entropy toolkit", ["SoftwarePublication"], ["Physics: Thermodynamics"], ["entropy", "code"],
+            "Jane Doe", ["DataFile"], "2022-03-01"),
+    _record("e3", "Entropy in glass", ["DataPublication"], ["Materials: Glass", "Materials: Optics", "Physics: Optics"],
+            ["entropy"], "Jane Doe", ["Hidden"], "2023-08-01"),
+    _record("e4", "Alloy hardness", ["DataPublication"], ["Materials: Alloys"], ["alloys"],
+            "Jack Smith", ["DataFile"], "2018-01-01"),
+    _record("e5", "Entropy of galaxies", ["DataPublication"], ["Astronomy"], ["entropy"],
+            "Levine", ["DataFile"], "2024-06-01"),
+]
+# Mongomock cannot run $text, so the full-text fallback is stood in for by a fixed match.
+FULLTEXT_IDS = ["e1", "e2", "e4"]
+
+
+class RecordsCase(SITestCase):
+    """SITestCase plus a seeded records collection behind the search engine."""
+
+    def setUp(self):
+        super().setUp()
+        self.records = self.db["record"]
+        self.records.insert_many([dict(r) for r in RECORDS])
+        for target, value in (
+            ("app.si.executor.record_crud", SimpleNamespace(collection=self.records)),
+            ("app.si.executor.fulltext_query", lambda phrase: {"ediid": {"$in": FULLTEXT_IDS}}),
+        ):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def ids(data):
+        return sorted(r["ediid"] for r in data["ResultData"])

@@ -30,6 +30,17 @@ from app.middleware.exceptions import (
 
 logger = logging.getLogger(__name__)
 
+# The query parameter that filters records by a value of each facet. It is sent
+# with the facets so that clients read the names instead of assuming them:
+# ``topic.tag`` matches anywhere in a tag, so it is not the filter for ``topics``.
+FACET_PARAMS = {
+    "topics": "topic.level1",
+    "resourceTypes": "@type",
+    "components": "components.@type",
+    "authors": "contactPoint.fn",
+    "keywords": "keyword",
+}
+
 
 def _is_type_condition(condition: dict) -> bool:
     """Return True if a query condition is solely about the @type field."""
@@ -183,14 +194,18 @@ def _external_query(searchphrase, topic_tag) -> dict:
     return {"$and": conditions}
 
 
+# Identifies a record. ``ediid`` is a unique dataset identifier, but the index can
+# hold several documents for one record (an ingest artifact), and those copies are
+# not always identical. Documents without an ``ediid`` are records of their own.
+RECORD_KEY = {"$ifNull": ["$ediid", "$_id"]}
+
+
 def _dedup_by_ediid_stages() -> list:
     """
     Aggregation stages that collapse documents sharing the same ``ediid`` into a
     single representative document.
 
-    ``ediid`` is a unique dataset identifier, but the index can hold
-    byte-identical duplicates (an ingest artifact). Collapsing them keeps
-    ResultCount, the result page, and every facet count based on *distinct
+    Collapsing them keeps ResultCount and the result page based on *distinct
     records* rather than on duplicated index entries. Records without an
     ``ediid`` fall back to their unique ``_id`` so they are never merged.
 
@@ -198,8 +213,27 @@ def _dedup_by_ediid_stages() -> list:
         list: ``$group`` + ``$replaceRoot`` stages to insert after ``$match``.
     """
     return [
-        {"$group": {"_id": {"$ifNull": ["$ediid", "$_id"]}, "_doc": {"$first": "$$ROOT"}}},
+        {"$group": {"_id": RECORD_KEY, "_doc": {"$first": "$$ROOT"}}},
         {"$replaceRoot": {"newRoot": "$_doc"}},
+    ]
+
+
+def _count_per_record(value: str) -> list:
+    """
+    Stages that count, for each value of the expression ``value``, the distinct
+    records carrying it.
+
+    They run on the matched documents *before* duplicates are collapsed: a
+    record counts once, and it counts when any of its copies carries the value.
+    A filter on that value selects records the same way, so a facet count
+    equals the number of results that filtering by the value returns.
+
+    Returns:
+        list: Two ``$group`` stages yielding ``{"_id": value, "count": n}``.
+    """
+    return [
+        {"$group": {"_id": {"value": value, "record": RECORD_KEY}}},
+        {"$group": {"_id": "$_id.value", "count": {"$sum": 1}}},
     ]
 
 
@@ -302,7 +336,7 @@ class RecordCRUD(BaseCRUD):
 
         Returns:
             dict: ``{"ResultCount": int, "ResultData": [...], "PageSize": int,
-            "Facets": {...}, "Metrics": {...}}``.
+            "Facets": {...}, "FacetParams": {...}, "Metrics": {...}}``.
 
         Raises:
             KeyWordNotFoundException: If parameter processing determines no
@@ -338,7 +372,7 @@ class RecordCRUD(BaseCRUD):
             return self.run_query(
                 query, projection, skip, limit, sort_spec,
                 searchphrase=kwargs.get("searchphrase", ""),
-                topic_tag=kwargs.get("topic.tag", ""),
+                topic_tag=kwargs.get("topic.tag") or kwargs.get("topic.level1", ""),
                 products=products_param,
                 external=external_param,
                 start_time=start_time,
@@ -376,7 +410,7 @@ class RecordCRUD(BaseCRUD):
             limit: Page size (0 means no limit).
             sort_spec: ``[(field, direction), ...]`` or empty.
             searchphrase: Free-text phrase used to scope external-product counts.
-            topic_tag: ``topic.tag`` filter used to scope external-product counts.
+            topic_tag: ``topic.tag`` or ``topic.level1`` filter used to scope external-product counts.
             products: Raw ``products`` selector (see :func:`_parse_product_selection`).
             external: Raw ``external`` master switch ("false" suppresses external counts).
             start_time: ``time.time()`` at request start, for the metrics block.
@@ -409,12 +443,11 @@ class RecordCRUD(BaseCRUD):
 
             pipeline = [
                 {"$match": query},
-                # Collapse duplicate ediids so every facet count reflects
-                # distinct records, not duplicated index entries.
-                *_dedup_by_ediid_stages(),
+                # No collapsing of duplicate ediids here: each facet counts
+                # distinct records itself (see _count_per_record).
                 {"$facet": {
-                    # Total matched count (unpaginated)
-                    "total": [{"$count": "count"}],
+                    # Total matched count (unpaginated), one per record
+                    "total": [{"$group": {"_id": RECORD_KEY}}, {"$count": "count"}],
                     # Research topics — level-1 only (part before first ':').
                     # Counts DISTINCT records per top-level topic, so multiple
                     # leaf tags on one record (e.g. two "Physics:*" sub-topics)
@@ -427,8 +460,7 @@ class RecordCRUD(BaseCRUD):
                             }
                         }},
                         {"$match": {"_level1Tag": {"$nin": [None, ""]}}},
-                        {"$group": {"_id": {"tag": "$_level1Tag", "record": "$_id"}}},
-                        {"$group": {"_id": "$_id.tag", "count": {"$sum": 1}}},
+                        *_count_per_record("$_level1Tag"),
                         {"$sort": {"count": -1}},
                     ],
                     # Record @type values — computed separately via exclude-self
@@ -440,20 +472,19 @@ class RecordCRUD(BaseCRUD):
                         {"$unwind": {"path": "$components", "preserveNullAndEmptyArrays": False}},
                         {"$unwind": {"path": "$components.@type", "preserveNullAndEmptyArrays": False}},
                         {"$match": {"components.@type": {"$regex": "nrdp", "$options": "i"}}},
-                        {"$group": {"_id": {"type": "$components.@type", "record": "$_id"}}},
-                        {"$group": {"_id": "$_id.type", "count": {"$sum": 1}}},
+                        *_count_per_record("$components.@type"),
                         {"$sort": {"count": -1}},
                     ],
                     # Authors / contributors (contactPoint.fn)
                     "authors": [
                         {"$match": {"contactPoint.fn": {"$exists": True, "$nin": [None, ""]}}},
-                        {"$group": {"_id": "$contactPoint.fn", "count": {"$sum": 1}}},
+                        *_count_per_record("$contactPoint.fn"),
                         {"$sort": {"_id": 1}},
                     ],
                     # Keywords
                     "keywords": [
                         {"$unwind": {"path": "$keyword", "preserveNullAndEmptyArrays": False}},
-                        {"$group": {"_id": "$keyword", "count": {"$sum": 1}}},
+                        *_count_per_record("$keyword"),
                         {"$sort": {"count": -1}},
                     ],
                 }},
@@ -480,10 +511,8 @@ class RecordCRUD(BaseCRUD):
             query_without_type = _strip_type_filter(query)
             rt_pipeline = [
                 {"$match": query_without_type} if query_without_type else {"$match": {}},
-                # Collapse duplicate ediids so each distinct record counts once.
-                *_dedup_by_ediid_stages(),
                 {"$unwind": {"path": "$@type", "preserveNullAndEmptyArrays": False}},
-                {"$group": {"_id": "$@type", "count": {"$sum": 1}}},
+                *_count_per_record("$@type"),
                 {"$sort": {"count": -1}},
             ]
             rt_result = list(self.collection.aggregate(rt_pipeline))
@@ -501,6 +530,7 @@ class RecordCRUD(BaseCRUD):
                 return {
                     "ResultCount": 0, "ResultData": [], "PageSize": limit,
                     "Facets": empty_facets,
+                    "FacetParams": FACET_PARAMS,
                     "Metrics": {"ElapsedTime": time.time() - start_time},
                 }
 
@@ -558,6 +588,7 @@ class RecordCRUD(BaseCRUD):
                 "ResultData": docs,
                 "PageSize": limit,
                 "Facets": facets,
+                "FacetParams": FACET_PARAMS,
                 "Metrics": {"ElapsedTime": time.time() - start_time},
             }
 

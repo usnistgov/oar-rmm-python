@@ -6,7 +6,7 @@ the LLM can never introduce a Mongo operator, field or collection.
 """
 import re
 from datetime import date
-from typing import Any, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -112,6 +112,9 @@ class DateRange(BaseModel):
         return self
 
 
+Sort = Literal["relevance", "newest", "oldest", "title"]
+
+
 class NL2FilterRequest(BaseModel):
     """The validated structured filter produced from a natural-language query."""
 
@@ -121,6 +124,7 @@ class NL2FilterRequest(BaseModel):
     filters: List[FilterClause] = Field(default_factory=list)
     logic: Logic = "AND"
     dateRange: Optional[DateRange] = None
+    sort: Optional[Sort] = None
 
     @model_validator(mode="after")
     def _check_against_allow_list(self) -> "NL2FilterRequest":
@@ -149,9 +153,44 @@ class NL2FilterRequest(BaseModel):
         return self
 
 
+class Refine(BaseModel):
+    """Client-side refinements applied on top of the interpreted filter.
+
+    Field names and the sort value are checked against the allow-lists in
+    :mod:`app.si.schema_config` by the route (unknown ones answer 422); values
+    are cleaned here like any other user-derived string.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    facets: Dict[str, List[str]] = Field(default_factory=dict)
+    sort: Optional[str] = Field(None, max_length=20, description="relevance | newest | oldest | title")
+
+    @field_validator("facets")
+    @classmethod
+    def _clean_facets(cls, facets: Dict[str, List[str]]) -> Dict[str, List[str]]:
+        if len(facets) > 20:
+            raise ValueError("too many facet fields")
+        cleaned: Dict[str, List[str]] = {}
+        for name, values in facets.items():
+            if not isinstance(values, list):
+                raise ValueError("facet values must be a list of strings")
+            if len(values) > cfg.MAX_REFINE_VALUES:
+                raise ValueError("at most %d values per facet field" % cfg.MAX_REFINE_VALUES)
+            unique: List[str] = []
+            for raw in values:
+                value = _clean_value(raw)
+                if value not in unique:
+                    unique.append(value)
+            if unique:
+                cleaned[name] = unique
+        return cleaned
+
+
 class NLSearchBody(BaseModel):
     """Public request body for ``POST /search/nl``."""
 
     query: str = Field(..., min_length=1, max_length=10000)
     page: int = Field(1, ge=1, le=100000)
     size: int = Field(10, ge=1, le=100)
+    refine: Optional[Refine] = None

@@ -35,6 +35,7 @@ class Limits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rate_limit_per_min: int = Field(10, ge=1, le=600)
+    refine_rate_limit_per_min: int = Field(60, ge=1, le=6000)
     global_rate_limit_per_min: int = Field(120, ge=1, le=100000)
     max_query_length: int = Field(300, ge=20, le=1000)
     daily_token_budget: int = Field(1_000_000, ge=1000, le=1_000_000_000)
@@ -54,6 +55,7 @@ class LimitsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rate_limit_per_min: Optional[int] = Field(None, ge=1, le=600)
+    refine_rate_limit_per_min: Optional[int] = Field(None, ge=1, le=6000)
     global_rate_limit_per_min: Optional[int] = Field(None, ge=1, le=100000)
     max_query_length: Optional[int] = Field(None, ge=20, le=1000)
     daily_token_budget: Optional[int] = Field(None, ge=1000, le=1_000_000_000)
@@ -72,6 +74,7 @@ def default_limits() -> Dict[str, Any]:
     s = settings
     return {
         "rate_limit_per_min": s.SI_RATE_LIMIT_PER_MIN,
+        "refine_rate_limit_per_min": s.SI_REFINE_RATE_LIMIT_PER_MIN,
         "global_rate_limit_per_min": s.SI_GLOBAL_RATE_LIMIT_PER_MIN,
         "max_query_length": s.SI_MAX_QUERY_LENGTH,
         "daily_token_budget": s.SI_DAILY_TOKEN_BUDGET,

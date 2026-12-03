@@ -22,6 +22,12 @@ MAX_YEARS_AHEAD = 1        # dateRange.end may be at most this many years in the
 OPERATORS = ("contains", "equals", "in")
 LOGIC = ("AND", "OR")
 
+# Allow-lists for refinement (facet clicks) and sorting. Clients never name raw fields.
+REFINE_FACET_FIELDS = ("topic.tag", "@type", "components.@type", "contactPoint.fn", "keyword")
+MAX_REFINE_VALUES = 50          # selected values per facet field
+SORTS = ("relevance", "newest", "oldest", "title")
+SORT_LABELS = {"newest": "Most recent", "oldest": "Oldest first", "title": "Title (A\u2013Z)"}
+
 
 class FieldSpec:
     """Describes one queryable field."""

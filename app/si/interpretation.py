@@ -1,5 +1,5 @@
 """Human-readable rendering of a VALIDATED filter (never raw LLM text)."""
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from app.si import schema_config as cfg
 from app.si.models import NL2FilterRequest
@@ -26,10 +26,10 @@ def _years(flt: NL2FilterRequest) -> Dict[str, str]:
     }
 
 
-def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, str]]:
+def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, Any]]:
     """Return ``[{"label", "value"}, ...]`` describing how the query was understood."""
     fields = cfg.fields_for(flt.collection)
-    out: List[Dict[str, str]] = []
+    out: List[Dict[str, Any]] = []
     for clause in flt.filters:
         spec = fields[clause.field]
         names = [spec.values.get(v, v) if spec.values else v for v in clause.values()]
@@ -38,4 +38,6 @@ def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, str]]:
         out.append({"label": "Match", "value": "any of the above"})
     if flt.dateRange is not None:
         out.append(_years(flt))
+    if flt.sort in cfg.SORT_LABELS:
+        out.append({"label": "Sorted by", "value": cfg.SORT_LABELS[flt.sort]})
     return out

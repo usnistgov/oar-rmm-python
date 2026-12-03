@@ -7,11 +7,13 @@ written for every request (including blocked and disabled ones).
 import logging
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
-from app.si import breaker, control, executor, guards, interpretation, query_log, translator, usage, validator
-from app.si.models import NLSearchBody
+from app.si import (
+    breaker, cache, control, executor, guards, interpretation, query_log, schema_config, translator, usage, validator,
+)
+from app.si.models import NL2FilterRequest, NLSearchBody
 from app.si.providers import get_provider
 from app.si.providers.base import ProviderError, scrub
 
@@ -39,14 +41,34 @@ def _record_llm_failure(error_class: str, limits: control.Limits) -> None:
         logger.error("SI breaker accounting failed: %s", type(exc).__name__)
 
 
-def _structured(query: str, body: NLSearchBody, ip_hash: str, limits: control.Limits,
-                log: Dict[str, Any]) -> Optional[tuple]:
-    """Try the SI path. Returns ``(result, interpretation)`` or ``None`` with ``log['fallback']`` set."""
+def _obtain_filter(query: str, ip_hash: str, limits: control.Limits,
+                   log: Dict[str, Any]) -> Optional[Tuple[NL2FilterRequest, str]]:
+    """Return ``(validated filter, filterId)`` from the cache or the LLM.
+
+    Returns ``None`` with ``log['fallback']`` set when SI cannot be used. A cache
+    hit makes no LLM call, so it skips the LLM rate limit and the budget.
+    """
     if not query:
         log.update(fallback="invalid_json", validation_ok=False, validation_errors=["empty query"])
         return None
 
-    guard = guards.check(ip_hash, limits)
+    gate = guards.check_gate(ip_hash, limits)
+    if not gate.allowed:
+        log.update(fallback=gate.fallback, blocked_reason=gate.blocked_reason, error_class=gate.error_class)
+        return None
+
+    cached = cache.get(query, settings.SI_PROMPT_VERSION)
+    if cached:
+        flt, key = cached
+        refine_guard = guards.check_refine(ip_hash, limits)
+        if not refine_guard.allowed:
+            log.update(fallback=refine_guard.fallback, blocked_reason=refine_guard.blocked_reason,
+                       error_class=refine_guard.error_class)
+            return None
+        log.update(cache_hit=True, validation_ok=True, generated_filter=flt.model_dump(mode="json"))
+        return flt, key
+
+    guard = guards.check_llm(ip_hash, limits)
     if not guard.allowed:
         log.update(fallback=guard.fallback, blocked_reason=guard.blocked_reason, error_class=guard.error_class)
         return None
@@ -71,18 +93,17 @@ def _structured(query: str, body: NLSearchBody, ip_hash: str, limits: control.Li
         log["fallback"] = "invalid_json"
         return None
     log["generated_filter"] = outcome.model.model_dump(mode="json")
+    return outcome.model, cache.put(query, settings.SI_PROMPT_VERSION, outcome.model)
 
-    try:
-        result = executor.run_structured(outcome.model, body.page, body.size)
-    except Exception as exc:
-        log.update(fallback="llm_unavailable", error_class=type(exc).__name__,
-                   error_detail=scrub("%s: %s" % (type(exc).__name__, exc)))
-        logger.error("SI structured query failed, falling back: %s", type(exc).__name__)
+
+def _sanitized_refine(selections: Dict[str, List[str]], sort: Optional[str]) -> Optional[Dict[str, Any]]:
+    """What is worth keeping in the log about a refinement (bounded, no raw input)."""
+    if not selections and not sort:
         return None
-    if not result.get("ResultCount"):
-        log["fallback"] = "no_results"
-        return None
-    return result, interpretation.render_interpretation(outcome.model)
+    return {
+        "facets": {name: [v[:100] for v in values[:25]] for name, values in selections.items()},
+        "sort": sort,
+    }
 
 
 def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, Any]:
@@ -99,22 +120,49 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
         "query_text": query, "prompt_version": settings.SI_PROMPT_VERSION,
         "provider": settings.SI_PROVIDER, "model": settings.SI_MODEL,
     }
-    result: Optional[Dict[str, Any]] = None
-    interp: List[Dict[str, str]] = []
+    refine = body.refine
+    # Route-level validation already rejects unknown fields; filtering again keeps direct callers safe.
+    selections = {k: v for k, v in (refine.facets if refine else {}).items() if v and k in schema_config.REFINE_FACET_FIELDS}
+    client_sort = refine.sort if refine and refine.sort in schema_config.SORTS else None
+    log["cache_hit"] = False
+    log["refine"] = _sanitized_refine(selections, client_sort)
+    interp: List[Dict[str, Any]] = []
+    filter_id: Optional[str] = None
     try:
         try:
-            attempt = _structured(query, body, ip_hash, limits, log)
+            obtained = _obtain_filter(query, ip_hash, limits, log)
         except Exception as exc:  # SI must never be the reason a search fails
             logger.exception("SI unexpected failure, falling back")
             log.update(fallback="llm_unavailable", error_class=type(exc).__name__,
                        error_detail=scrub("%s: %s" % (type(exc).__name__, exc)))
-            attempt = None
-        if attempt:
-            result, interp = attempt
-        else:
-            result = executor.run_fulltext(query, body.page, body.size)
-        result["nl2filter"] = {"fallback": log.get("fallback"), "interpretation": interp}
+            obtained = None
+
+        outcome = None
+        if obtained:
+            flt, key = obtained
+            try:
+                outcome = executor.search_structured(flt, selections, client_sort or flt.sort, body.page, body.size)
+                if outcome.result["ResultCount"] == 0 and (not selections or executor.count_structured(flt) == 0):
+                    # The interpretation matches nothing on its own. (A refinement that merely
+                    # narrows a real match to zero is a legitimate empty result, not a fallback.)
+                    log["fallback"] = "no_results"
+                    outcome = None
+            except Exception as exc:
+                log.update(fallback="llm_unavailable", error_class=type(exc).__name__,
+                           error_detail=scrub("%s: %s" % (type(exc).__name__, exc)))
+                logger.error("SI structured query failed, falling back: %s", type(exc).__name__)
+                outcome = None
+            if outcome is not None:
+                interp = interpretation.render_interpretation(flt)
+                filter_id = key
+        if outcome is None:
+            fallback_sort = client_sort or (obtained[0].sort if obtained else None)
+            outcome = executor.search_fulltext(query, selections, fallback_sort, body.page, body.size)
+
+        result = outcome.result
+        result["nl2filter"] = {"fallback": log.get("fallback"), "interpretation": interp, "filterId": filter_id}
         log["result_count"] = result.get("ResultCount", 0)
+        log["facet_latency_ms"] = outcome.facet_ms
         return result
     except Exception as exc:
         log["error_class"] = log.get("error_class") or type(exc).__name__
@@ -135,5 +183,6 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
             result_count=log.get("result_count"),
             total_latency_ms=log["total_latency_ms"], llm_latency_ms=log.get("llm_latency_ms"),
             tokens_in=log.get("tokens_in"), tokens_out=log.get("tokens_out"),
+            cache_hit=log.get("cache_hit"), facet_latency_ms=log.get("facet_latency_ms"),
             prompt_version=log["prompt_version"], client_ip_hash=ip_hash if collect else None,
         )

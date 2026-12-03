@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import patch, MagicMock
+
+import mongomock
 from fastapi.testclient import TestClient
 from app.crud.record import RecordCRUD
+from app.middleware.request_processor import ProcessRequest
 from app.middleware.exceptions import ResourceNotFoundException, InternalServerException
 from app.main import app
 
@@ -67,6 +70,35 @@ class TestRecordCRUD(unittest.TestCase):
         
         self.assertIn("ResultData", result)
         self.assertIsInstance(result["ResultData"], list)
+
+    def test_facets_count_a_duplicated_record_once_and_as_a_filter_matches_it(self):
+        """A record stored twice with differing copies: counts equal what filtering returns"""
+        self.crud.collection = mongomock.MongoClient().db.records
+        self.crud.collection.insert_many([
+            {"ediid": "a", "@type": ["nrdp:PublicDataResource"], "keyword": ["steel"]},
+            {"ediid": "a", "@type": ["nrdp:PublicDataResource", "nrd:SRD"], "keyword": ["steel"],
+             "topic": [{"tag": "Materials: Alloys"}], "contactPoint": {"fn": "Jane Doe"},
+             "components": [{"@type": ["nrdp:DataFile"]}]},
+            {"ediid": "b", "@type": ["nrdp:PublicDataResource"], "topic": [{"tag": "Materials"}]},
+        ])
+
+        def run(query):
+            return self.crud.run_query(query, {"_id": 0}, external="false")
+
+        result = run({})
+        facets = result["Facets"]
+        self.assertEqual(result["ResultCount"], 2)
+        self.assertEqual(facets["topics"], [{"tag": "Materials", "count": 2}])
+        self.assertEqual(facets["keywords"], [{"keyword": "steel", "count": 1}])
+        self.assertEqual(facets["authors"], [{"name": "Jane Doe", "count": 1}])
+        self.assertEqual(facets["components"], [{"type": "nrdp:DataFile", "count": 1}])
+        self.assertEqual(
+            {t["type"]: t["count"] for t in facets["resourceTypes"]},
+            {"nrdp:PublicDataResource": 2, "nrd:SRD": 1},
+        )
+        level1 = ProcessRequest().process_search_params({"topic.level1": "Materials"})["query"]
+        self.assertEqual(run(level1)["ResultCount"], 2)
+        self.assertEqual(run({"@type": "nrd:SRD"})["ResultCount"], 1)
 
     # Integration tests using TestClient
     def test_search_records_with_logical_and(self):

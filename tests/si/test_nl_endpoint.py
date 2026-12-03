@@ -1,31 +1,20 @@
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.si import blocklist, control, store
-from tests.si.helpers import SITestCase
-
-FULL = {"ResultCount": 7, "ResultData": [{"ediid": "full"}], "PageSize": 10,
-        "Facets": {}, "Metrics": {"ElapsedTime": 0.0}}
-STRUCT = {"ResultCount": 3, "ResultData": [{"ediid": "s"}], "PageSize": 10,
-          "Facets": {}, "Metrics": {"ElapsedTime": 0.0}}
+from app.si.query_builder import build_mongo_query
+from tests.si.helpers import FULLTEXT_IDS, RecordsCase
 SPEC_QUERY = ("all datasets and code about entropy from 2019 to 2023 "
               "written by either Jack Smith or Jane Doe")
 
 
-class NLEndpointCase(SITestCase):
+class NLEndpointCase(RecordsCase):
     def setUp(self):
         super().setUp()
         self.client = TestClient(app)
-        crud = MagicMock()
-        crud.run_query.return_value = dict(STRUCT)
-        crud.search.side_effect = lambda **kw: dict(FULL)
-        self.crud = crud
-        patcher = patch("app.si.executor.record_crud", crud)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def post(self, query, **extra):
         return self.client.post("/search/nl", json={"query": query, **extra})
@@ -39,40 +28,48 @@ class TestSuccess(NLEndpointCase):
         res = self.post(SPEC_QUERY)
         self.assertEqual(res.status_code, 200)
         data = res.json()
-        self.assertEqual(data["ResultCount"], 3)
+        self.assertEqual(self.ids(data), ["e1", "e2", "e3"])  # entropy data or code by Jack Smith/Jane Doe, 2019-2023
         self.assertIsNone(data["nl2filter"]["fallback"])
         interp = data["nl2filter"]["interpretation"]
         self.assertIn({"label": "Topic", "value": "entropy"}, interp)
         self.assertIn({"label": "Type", "value": "Datasets, Software"}, interp)
         self.assertIn({"label": "Years", "value": "2019 \u2013 2023"}, interp)
-        self.crud.search.assert_not_called()
 
     def test_query_passed_to_mongo_is_built_not_raw(self):
-        self.post(SPEC_QUERY)
-        query = self.crud.run_query.call_args.args[0]
-        self.assertIn("$and", query)
-        self.assertNotIn("entropy from 2019", json.dumps(query))
+        built = []
 
-    def test_paging_forwarded(self):
-        self.post("about entropy", page=3, size=20)
-        kwargs = self.crud.run_query.call_args.kwargs
-        self.assertEqual((kwargs["skip"], kwargs["limit"]), (40, 20))
+        def spy(flt):
+            built.append(build_mongo_query(flt))
+            return built[-1]
+
+        with patch("app.si.executor.build_mongo_query", spy):
+            self.post(SPEC_QUERY)
+        self.assertIn("$and", built[0])
+        self.assertNotIn("entropy from 2019", json.dumps(built[0]))
+
+    def test_paging(self):
+        data = self.post("about entropy", page=2, size=3).json()
+        self.assertEqual(data["ResultCount"], 4)
+        self.assertEqual(len(data["ResultData"]), 1)
+        self.assertEqual(data["PageSize"], 3)
 
     def test_raw_llm_output_never_returned(self):
         res = self.post(SPEC_QUERY)
         self.assertNotIn("raw_llm_output", res.text)
         self.assertNotIn("collection", res.json()["nl2filter"])
-        self.assertEqual(set(res.json()["nl2filter"]), {"fallback", "interpretation"})
+        self.assertEqual(set(res.json()["nl2filter"]), {"fallback", "interpretation", "filterId"})
 
     def test_log_document_contents(self):
         self.post(SPEC_QUERY + " contact me at a.b@nist.gov", )
         doc = self.last_log()
         self.assertEqual(doc["provider"], "fake")
         self.assertEqual(doc["model"], "fake-1")
-        self.assertEqual(doc["prompt_version"], "nl2filter_v2")
+        self.assertEqual(doc["prompt_version"], "nl2filter_v3")
         self.assertTrue(doc["validation_ok"])
         self.assertIsNone(doc["fallback"])
-        self.assertEqual(doc["result_count"], 3)
+        self.assertIsInstance(doc["result_count"], int)
+        self.assertFalse(doc["cache_hit"])
+        self.assertIsNone(doc["refine"])
         self.assertGreater(doc["tokens_in"], 0)
         self.assertGreater(doc["est_cost_usd"], 0)
         self.assertEqual(doc["generated_filter"]["collection"], "records")
@@ -97,8 +94,9 @@ class TestFallbacks(NLEndpointCase):
     def fb(self, res):
         self.assertEqual(res.status_code, 200)
         data = res.json()
-        self.assertEqual(data["ResultData"], FULL["ResultData"])
+        self.assertEqual(self.ids(data), FULLTEXT_IDS)
         self.assertEqual(data["nl2filter"]["interpretation"], [])
+        self.assertIsNone(data["nl2filter"]["filterId"])
         return data["nl2filter"]["fallback"]
 
     def test_disabled_by_db_flag(self):
@@ -121,7 +119,7 @@ class TestFallbacks(NLEndpointCase):
     def test_rate_limited_returns_200_not_429(self):
         control.update_limits(control.LimitsPatch(rate_limit_per_min=1), "t")
         self.assertIsNone(self.post("about entropy").json()["nl2filter"]["fallback"])
-        res = self.post("about entropy")
+        res = self.post("about alloys")  # a repeat of the same sentence would be a cache hit
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.fb(res), "rate_limited")
         self.assertEqual(self.last_log()["blocked_reason"], "rate_limit_client")
@@ -165,38 +163,26 @@ class TestFallbacks(NLEndpointCase):
     def test_off_schema_filter_rejected(self):
         res = self.post("FAKE_INJECT")
         self.assertEqual(self.fb(res), "invalid_json")
-        self.crud.run_query.assert_not_called()
         self.assertFalse(self.last_log()["validation_ok"])
 
     def test_no_results_falls_back(self):
-        self.crud.run_query.return_value = {**STRUCT, "ResultCount": 0, "ResultData": []}
-        self.assertEqual(self.fb(self.post("about entropy")), "no_results")
-        self.crud.search.assert_called_once()
+        self.assertEqual(self.fb(self.post("FAKE_EMPTY")), "no_results")
 
     def test_executor_failure_falls_back(self):
-        self.crud.run_query.side_effect = RuntimeError("mongo hiccup")
-        self.assertEqual(self.fb(self.post("about entropy")), "llm_unavailable")
+        with patch("app.si.service.executor.search_structured", side_effect=RuntimeError("mongo hiccup")):
+            self.assertEqual(self.fb(self.post("about entropy")), "llm_unavailable")
 
     def test_unexpected_internal_error_falls_back(self):
         with patch("app.si.service.translator.sanitize_query", wraps=lambda t, n: t), \
-             patch("app.si.service.guards.check", side_effect=RuntimeError("bug")):
+             patch("app.si.service.guards.check_gate", side_effect=RuntimeError("bug")):
             res = self.post("about entropy")
         self.assertEqual(self.fb(res), "llm_unavailable")
 
-    def test_query_with_path_traversal_still_searches(self):
-        from app.middleware.exceptions import IllegalArgumentException
+    def test_query_with_path_traversal_is_neutralised(self):
+        from app.si.query_builder import fulltext_query
+        self.assertNotIn("../", json.dumps(fulltext_query("../../etc/passwd")))
         self.use_settings(SI_ENABLED=False)
-        res = self.post("../../etc/passwd")
-        self.assertEqual(res.status_code, 200)
-        self.assertNotIn("../", self.crud.search.call_args.kwargs.get("searchphrase", ""))
-
-    def test_fulltext_rejection_returns_empty_not_error(self):
-        from app.middleware.exceptions import IllegalArgumentException
-        self.use_settings(SI_ENABLED=False)
-        self.crud.search.side_effect = IllegalArgumentException("bad")
-        res = self.post("anything")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["ResultCount"], 0)
+        self.assertEqual(self.post("../../etc/passwd").status_code, 200)
 
     def test_every_request_is_logged_when_switched_off_in_db(self):
         control.set_enabled(False, "maintenance", "alice")
@@ -220,9 +206,10 @@ class TestFallbacks(NLEndpointCase):
     def test_same_ipv6_allocation_shares_one_rate_limit_bucket(self):
         control.update_limits(control.LimitsPatch(rate_limit_per_min=2), "t")
         results = []
-        for host in ("2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:2:ffff::3"):
+        for host, query in (("2001:db8:1:2::1", "about entropy"), ("2001:db8:1:2::2", "about alloys"),
+                            ("2001:db8:1:2:ffff::3", "about glass")):
             with patch("app.routers.nl_search.clientip.client_ip", return_value=host):
-                results.append(self.post("about entropy").json()["nl2filter"]["fallback"])
+                results.append(self.post(query).json()["nl2filter"]["fallback"])
         self.assertEqual(results, [None, None, "rate_limited"])
 
     def test_mongo_log_failure_does_not_break_response(self):

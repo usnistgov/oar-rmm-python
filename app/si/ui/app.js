@@ -22,6 +22,7 @@
   };
   const LIMITS = [
     ["rate_limit_per_min", "Requests per client, per minute"],
+    ["refine_rate_limit_per_min", "Paging and filter clicks per client, per minute"],
     ["global_rate_limit_per_min", "Requests overall, per minute"],
     ["max_query_length", "Maximum query length"],
     ["daily_token_budget", "Daily token budget"],
@@ -497,9 +498,11 @@
       ["Prompt", item.prompt_version], ["Results", item.result_count], ["Model latency", item.llm_latency_ms ? fmtMs(item.llm_latency_ms) : null],
       ["Total", fmtMs(item.total_latency_ms)], ["Tokens", fmtInt(item.tokens_in) + " in · " + fmtInt(item.tokens_out) + " out"],
       ["Estimated cost", item.est_cost_usd ? fmtUsd(item.est_cost_usd) : null], ["Error", item.error_class], ["Stopped by", item.blocked_reason],
+      ["Answered from cache", item.cache_hit ? "yes, no model call" : null], ["Facet counting", item.facet_latency_ms ? fmtMs(item.facet_latency_ms) : null],
     ].filter(([, v]) => v != null && v !== "");
     const blocks = [];
     if (item.error_detail) blocks.push(h("h3", {}, "What went wrong"), h("pre", {}, item.error_detail));
+    if (item.refine) blocks.push(h("h3", {}, "Refinements"), h("pre", {}, JSON.stringify(item.refine, null, 2)));
     if (item.generated_filter) blocks.push(h("h3", {}, "Understood as"), h("pre", {}, JSON.stringify(item.generated_filter, null, 2)));
     if (item.validation_errors && item.validation_errors.length) blocks.push(h("h3", {}, "Rejected because"), h("pre", {}, item.validation_errors.join("\n")));
     if (item.raw_llm_output) blocks.push(h("h3", {}, "Model output"), h("pre", {}, item.raw_llm_output));

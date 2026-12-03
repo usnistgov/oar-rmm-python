@@ -15,6 +15,7 @@ document plus projection/sort/pagination settings, handling:
   fields, and array-of-object fields (e.g. ``components.@type``) matched with
   ``$elemMatch``.
 - Explicit AND/OR grouping of multiple field filters via ``logicalOp``.
+- First-level research-topic filtering via ``topic.level1`` (always ANDed).
 
 Each instance is stateful and single-use: call :meth:`reset_state` (done
 automatically at the start of :meth:`process_search_params`) before reusing an
@@ -69,6 +70,7 @@ class ProcessRequest:
         self.search_phrase_filter = None
         self.filter_gte = None
         self.filter_lt = None
+        self.topic_level1_filter = None
         self.logical_query = {}
         # Reset any advanced query conditions
         if hasattr(self, 'array_conditions'):
@@ -158,8 +160,8 @@ class ProcessRequest:
                 ``dict(request.query_params)``). Recognized control keys:
                 ``searchphrase``, ``exclude``, ``include``, ``skip``,
                 ``limit``, ``size``, ``page``, ``sort.desc``, ``sort.asc``,
-                ``datefrom``, ``dateto``, ``logicalOp``. Any other key is
-                treated as a field filter.
+                ``datefrom``, ``dateto``, ``logicalOp``, ``topic.level1``.
+                Any other key is treated as a field filter.
 
         Returns:
             Dict[str, Any]: ``{"query": dict, "projection": dict | None,
@@ -181,7 +183,7 @@ class ProcessRequest:
             "searchphrase", "exclude", "include",
             "skip", "limit", "size", "page",
             "sort.desc", "sort.asc",
-            "datefrom", "dateto", "logicalOp"
+            "datefrom", "dateto", "logicalOp", "topic.level1"
         }
 
         try:
@@ -246,6 +248,8 @@ class ProcessRequest:
                     self.filter_gte = {"timestamp": {"$gte": value}}
                 elif key == "dateto":
                     self.filter_lt = {"timestamp": {"$lt": value}}
+                elif key == "topic.level1":
+                    self.topic_level1_filter = self._topic_level1_condition(value)
                 elif key not in control_params and not use_logical_processing:
                     # Only process individual fields if not using logical operations
                     self._update_map(key, value)
@@ -277,6 +281,41 @@ class ProcessRequest:
         except Exception as e:
             logger.error(f"Error processing request: {str(e)}")
             raise InternalServerException(f"Error processing request: {str(e)}")
+
+    @staticmethod
+    def _topic_level1_condition(value: str) -> Optional[Dict[str, Any]]:
+        """Condition for ``topic.level1``: a research topic whose first level is one of the values.
+
+        Topic tags are hierarchical ("Physics: Optical physics"); the first
+        level is the part before the first ``:``. That is how the ``topics``
+        facet counts records, so filtering by a facet value returns the records
+        that were counted. ``topic.tag`` instead matches the value anywhere in
+        a tag ("Materials" also finds "Standards: Reference materials").
+
+        Args:
+            value: One first-level topic, or several separated by commas (ORed).
+
+        Returns:
+            Optional[Dict[str, Any]]: The condition, or ``None`` for an empty value.
+        """
+        values = [v.strip() for v in value.split(",") if v.strip()]
+        if not values:
+            return None
+        alternation = "|".join(re.escape(v) for v in values)
+        return {"topic": {"$elemMatch": {"tag": {"$regex": f"^(?:{alternation})(?::|$)", "$options": "i"}}}}
+
+    @staticmethod
+    def _exact_pattern(key: str, value: str) -> str:
+        """Regex matching ``value`` as a whole value of the plain field ``key``.
+
+        A stored ``keyword`` may hold several keywords joined by ``;``
+        ("Trojan Detection; Machine Learning; AI"), so for that field the value
+        also matches when it is one whole keyword of such a list.
+        """
+        escaped = re.escape(value)
+        if key == "keyword":
+            return rf"(?:^|;)\s*{escaped}\s*(?:;|$)"
+        return f"^{escaped}$"
 
     def _parse_sorting(self, sort_items: List[tuple]) -> None:
         """Store parsed (field, direction) sort tuples on ``self.sort``.
@@ -486,7 +525,7 @@ class ProcessRequest:
                     or_conditions.append({key: {"$regex": f"{re.escape(val)}", "$options": "i"}})
                 else:
                     # Use exact match for other fields
-                    or_conditions.append({key: {"$regex": f"^{re.escape(val)}$", "$options": "i"}})
+                    or_conditions.append({key: {"$regex": self._exact_pattern(key, val), "$options": "i"}})
             
             # Create a single OR condition for this field
             condition = {"$or": or_conditions}
@@ -504,7 +543,7 @@ class ProcessRequest:
             pattern = {"$regex": f"{re.escape(value)}", "$options": "i"}
         else:
             # Use exact match for other single values
-            pattern = {"$regex": f"^{re.escape(value)}$", "$options": "i"}
+            pattern = {"$regex": self._exact_pattern(key, value), "$options": "i"}
         
         # Build nested dictionary structure for dot notation
         parts = key.split('.')
@@ -570,7 +609,8 @@ class ProcessRequest:
 
         Combines (in order) the free-text ``$text`` filter, the
         AND/OR-grouped ``logical_query`` (if any), the accumulated
-        ``bson_objs`` field conditions, and the ``datefrom``/``dateto`` range
+        ``bson_objs`` field conditions, the ``topic.level1`` filter, and the
+        ``datefrom``/``dateto`` range
         filters into a single query, wrapping multiple conditions in
         ``{"$and": [...]}`` when there is more than one.
 
@@ -601,6 +641,10 @@ class ProcessRequest:
         # Add field conditions
         if self.bson_objs:
             conditions.extend(self.bson_objs)
+
+        # A facet selection narrows the result whatever logicalOp joins the other fields
+        if self.topic_level1_filter:
+            conditions.append(self.topic_level1_filter)
 
         # Add date filters if present
         if self.filter_gte:
@@ -651,7 +695,7 @@ class ProcessRequest:
         # Define control parameters to exclude from field processing
         control_params = {
             "exclude", "include", "skip", "limit", "size", "page", 
-            "sort.desc", "sort.asc", "datefrom", "dateto", "searchphrase"
+            "sort.desc", "sort.asc", "datefrom", "dateto", "searchphrase", "topic.level1"
         }
         
         # If no logicalOp is specified, treat all fields as a single AND group

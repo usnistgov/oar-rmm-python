@@ -74,6 +74,12 @@ class FakeProvider:
         if not filters:
             filters.append({"title": {"contains": query.strip()[:100]}})
         out: Dict[str, Any] = {"collection": "records", "filters": filters, "logic": "AND"}
+        if re.search(r"\b(most recent|newest|latest)\b", lowered):
+            out["sort"] = "newest"
+        elif re.search(r"\b(oldest|earliest)\b", lowered):
+            out["sort"] = "oldest"
+        elif re.search(r"\b(alphabetical|alphabetically|by title)\b", lowered):
+            out["sort"] = "title"
         rng = _YEAR_RANGE.search(query)
         if rng:
             out["dateRange"] = {"start": "%s-01-01" % rng.group(1), "end": "%s-12-31" % rng.group(2)}
