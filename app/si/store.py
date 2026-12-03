@@ -1,7 +1,7 @@
 """MongoDB access for SI's own collections.
 
-SI uses its own client with short timeouts (same URI as the main app unless
-``SI_MONGO_URI`` is set) so that an unreachable database makes the fail-safe
+SI uses its own client with short timeouts (``SI_MONGO_URI`` if set, else the
+read/write user ``MONGO_RW_USER`` from remote config, else the main URI) so that an unreachable database makes the fail-safe
 paths (kill switch reads, rate limits, logging) fail in ~2 s rather than the
 driver's default 30 s. Tests inject a mongomock database via :func:`set_db`.
 """
@@ -9,6 +9,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
+from urllib.parse import quote_plus
 
 from pymongo import ASCENDING, MongoClient
 from pymongo.errors import PyMongoError
@@ -49,6 +50,17 @@ def set_db(db: Any) -> None:
     _indexes_ready = False
 
 
+def _si_uri() -> str:
+    """SI needs write access: explicit override, else the read/write user, else the main URI."""
+    if settings.SI_MONGO_URI:
+        return settings.SI_MONGO_URI
+    if settings.MONGO_RW_USER and settings.MONGO_RW_PASSWORD:
+        user = quote_plus(settings.MONGO_RW_USER)
+        password = quote_plus(settings.MONGO_RW_PASSWORD)
+        return f"mongodb://{user}:{password}@{settings.MONGO_HOST}:{settings.MONGO_PORT}/{settings.DB_NAME}"
+    return settings.MONGO_URI
+
+
 def get_db() -> Any:
     """Return the SI database handle (lazy; creating the client never connects)."""
     global _client
@@ -57,7 +69,7 @@ def get_db() -> Any:
     with _lock:
         if _client is None:
             _client = MongoClient(
-                settings.SI_MONGO_URI or settings.MONGO_URI,
+                _si_uri(),
                 serverSelectionTimeoutMS=2000,
                 connectTimeoutMS=2000,
                 socketTimeoutMS=5000,
