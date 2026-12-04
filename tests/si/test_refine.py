@@ -73,7 +73,7 @@ class TestTranslationCache(RefineCase):
     def test_damaged_entry_is_ignored(self):
         self.data()
         self.db[store.CACHE].update_many({}, {"$set": {"filter": {"collection": "records", "filters": [{"x": 1}]}}})
-        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v3"))
+        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v4"))
         self.data()
         self.assertEqual(len(self.provider.calls), 2)
 
@@ -261,7 +261,8 @@ class TestFacets(RefineCase):
     def test_shape_order_and_namespace_stripping(self):
         data = self.data()
         self.assertEqual(
-            set(data["Facets"]), {"topic.tag", "@type", "components.@type", "contactPoint.fn", "keyword"}
+            set(data["Facets"]),
+            {"topic.tag", "@type", "components.@type", "contactPoint.fn", "keyword", "isPartOf.@id"},
         )
         self.assertEqual(
             data["Facets"]["@type"],
@@ -299,6 +300,17 @@ class TestFacets(RefineCase):
         for field, value in (("topic.tag", "Astronomy"), ("contactPoint.fn", "Levine")):
             self.assertEqual(self.counts(data, field)[value], 2, field)
             self.assertEqual(self.data(refine={"facets": {field: [value]}})["ResultCount"], 2, field)
+
+    def test_collections_are_counted_with_their_titles_and_can_be_selected(self):
+        forensics = {"@id": "ark:/88434/pdr0-0001", "title": "Forensics Science Data"}
+        self.records.update_many({"ediid": {"$in": ["e1", "e2"]}}, {"$set": {"isPartOf": [forensics]}})
+        data = self.data()
+        self.assertEqual(
+            data["Facets"]["isPartOf.@id"],
+            [{"value": "ark:/88434/pdr0-0001", "label": "Forensics Science Data", "count": 2}],
+        )
+        picked = self.data(refine={"facets": {"isPartOf.@id": ["ark:/88434/pdr0-0001"]}})
+        self.assertEqual(self.ids(picked), ["e1", "e2"])
 
     def test_exclude_self(self):
         data = self.data(refine={"facets": {"keyword": ["code"]}})

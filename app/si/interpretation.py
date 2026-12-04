@@ -34,6 +34,10 @@ def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, Any]]:
         spec = fields[clause.field]
         names = [spec.values.get(v, v) if spec.values else v for v in clause.values()]
         out.append({"label": spec.label, "value": ", ".join(names)})
+        if clause.topics:
+            out.append({"label": "Also matching topics", "value": ", ".join(clause.topics)})
+        if clause.keywords:
+            out.append({"label": "Also matching keywords", "value": ", ".join(clause.keywords)})
     if flt.logic == "OR" and len(flt.filters) > 1:
         out.append({"label": "Match", "value": "any of the above"})
     if flt.dateRange is not None:

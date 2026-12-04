@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.config import settings
 from app.si import (
     breaker, cache, control, executor, guards, interpretation, query_log, schema_config, translator, usage, validator,
+    vocabulary,
 )
 from app.si.models import NL2FilterRequest, NLSearchBody
 from app.si.providers import get_provider
@@ -92,8 +93,17 @@ def _obtain_filter(query: str, ip_hash: str, limits: control.Limits,
     if not outcome.ok:
         log["fallback"] = "invalid_json"
         return None
+    _ground(outcome.model)
     log["generated_filter"] = outcome.model.model_dump(mode="json")
     return outcome.model, cache.put(query, settings.SI_PROMPT_VERSION, outcome.model)
+
+
+def _ground(flt: NL2FilterRequest) -> None:
+    """Drop any topic/keyword the model named that the catalogue does not actually have."""
+    vocab = vocabulary.get()
+    for clause in flt.filters:
+        if clause.topics or clause.keywords:
+            clause.topics, clause.keywords = vocabulary.ground(clause.topics, clause.keywords, vocab)
 
 
 def _sanitized_refine(selections: Dict[str, List[str]], sort: Optional[str]) -> Optional[Dict[str, Any]]:

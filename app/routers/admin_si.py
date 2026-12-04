@@ -1,4 +1,4 @@
-"""Private admin API for SI, mounted at ``/admin/si`` and hidden from OpenAPI.
+"""Private admin API for SI, mounted at ``/admin`` and hidden from OpenAPI.
 
 Every route requires :func:`app.si.admin_auth.require_admin`. Write actions are
 recorded in ``si_admin_audit`` (who, what, when, source IP, old/new values).

@@ -105,9 +105,13 @@ class TestQueryBuilder(unittest.TestCase):
         q = build_mongo_query(out.model)
         self.assertEqual(q["$and"][0]["title"]["$regex"], r"a\.\*\(b\)\+\|\$")
 
-    def test_in_regex_alternation_is_escaped(self):
-        out = _validate({"filters": [{"@type": {"in": ["DataPublication"]}}]})
-        self.assertEqual(build_mongo_query(out.model)["$and"][0]["@type"]["$regex"], "(?:DataPublication)")
+    def test_closed_vocabulary_matches_whole_value_with_optional_namespace(self):
+        out = _validate({"filters": [{"accessLevel": {"in": ["public"]}}]})
+        pattern = build_mongo_query(out.model)["$and"][0]["accessLevel"]["$regex"]
+        self.assertEqual(pattern, "^(?:[^:]*:)?(?:public)$")
+        self.assertRegex("public", pattern)
+        self.assertNotRegex("restricted public", pattern)
+        self.assertRegex("nrdp:DataFile", "^(?:[^:]*:)?(?:DataFile)$")
 
     def test_only_allowed_operators_emitted(self):
         for obj in (GOOD, dict(GOOD, logic="OR")):
@@ -134,8 +138,7 @@ class TestSubjectField(unittest.TestCase):
     def test_matches_any_of_title_description_keyword_and_topic(self):
         query = self.build("entropy")["$and"][0]
         branches = query["$or"]
-        self.assertEqual(len(branches), 4)
-        self.assertEqual({next(iter(b)) for b in branches}, {"title", "description", "keyword", "topic"})
+        self.assertEqual({next(iter(b)) for b in branches}, {"title", "description", "keyword", "topic", "theme"})
         topic = [b for b in branches if "topic" in b][0]
         self.assertIn("$elemMatch", topic["topic"])
 
@@ -145,7 +148,7 @@ class TestSubjectField(unittest.TestCase):
         for branch in query["$or"]:
             node = branch["topic"]["$elemMatch"]["tag"] if "topic" in branch else next(iter(branch.values()))
             patterns.append(node["$regex"])
-        self.assertEqual(set(patterns), {r"a\.\*\(b\)\+"})
+        self.assertEqual(set(patterns), {r"\ba\.\*\(b\)\+"})
 
     def test_only_contains_is_allowed(self):
         self.assertFalse(_validate({"filters": [{"subject": {"equals": "x"}}]}).ok)

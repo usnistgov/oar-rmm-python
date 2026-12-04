@@ -8,7 +8,7 @@ import mongomock
 from pydantic import SecretStr
 
 from app.config import settings
-from app.si import control, store
+from app.si import control, store, vocabulary
 from app.si.providers import set_provider
 from app.si.providers.fake_provider import FakeProvider
 
@@ -24,6 +24,8 @@ class SITestCase(unittest.TestCase):
     def setUp(self):
         self.db = mongomock.MongoClient().db
         store.set_db(self.db)
+        vocabulary.set_vocabulary(vocabulary.Vocabulary())
+        self.addCleanup(vocabulary.set_vocabulary, None)
         control.invalidate()
         self._stack = ExitStack()
         self.addCleanup(self._stack.close)
@@ -80,6 +82,7 @@ class RecordsCase(SITestCase):
         super().setUp()
         self.records = self.db["record"]
         self.records.insert_many([dict(r) for r in RECORDS])
+        vocabulary.set_vocabulary(vocabulary.build(RECORDS))
         for target, value in (
             ("app.si.executor.record_crud", SimpleNamespace(collection=self.records)),
             ("app.si.executor.fulltext_query", lambda phrase: {"ediid": {"$in": FULLTEXT_IDS}}),

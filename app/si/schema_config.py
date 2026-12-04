@@ -23,7 +23,7 @@ OPERATORS = ("contains", "equals", "in")
 LOGIC = ("AND", "OR")
 
 # Allow-lists for refinement (facet clicks) and sorting. Clients never name raw fields.
-REFINE_FACET_FIELDS = ("topic.tag", "@type", "components.@type", "contactPoint.fn", "keyword")
+REFINE_FACET_FIELDS = ("topic.tag", "@type", "components.@type", "contactPoint.fn", "keyword", "isPartOf.@id")
 MAX_REFINE_VALUES = 50          # selected values per facet field
 SORTS = ("relevance", "newest", "oldest", "title")
 SORT_LABELS = {"newest": "Most recent", "oldest": "Oldest first", "title": "Title (A\u2013Z)"}
@@ -42,6 +42,7 @@ class FieldSpec:
         values: Optional[Dict[str, str]] = None,
         description: str = "",
         paths: Optional[List[str]] = None,
+        internal: bool = False,
     ):
         self.label = label
         self.ops = tuple(ops)
@@ -52,6 +53,9 @@ class FieldSpec:
         self.values = values
         self.description = description
         self.paths = tuple(paths or ())
+        # Internal fields are only reachable through another field's ``paths``;
+        # they are not offered to the LLM and are rejected if it names them.
+        self.internal = internal
 
 
 _ALL_OPS = ["contains", "equals", "in"]
@@ -60,13 +64,14 @@ COLLECTIONS: Dict[str, Dict[str, FieldSpec]] = {
     "records": {
         "subject": FieldSpec(
             "Topic", ["contains"], kind="any",
-            paths=["title", "description", "keyword", "topic.tag"],
+            paths=["title", "description", "keyword", "topic.tag", "theme"],
             description="what the record is about: matches its title, description, keywords or research topics",
         ),
         "topic.tag": FieldSpec(
             "Topic", _ALL_OPS, kind="subarray", parent="topic", child="tag",
             description="official NIST research-topic label (a fixed vocabulary; use only when the user asks for a topic or theme by name)",
         ),
+        "theme": FieldSpec("Theme", ["contains"], internal=True),
         "keyword": FieldSpec("Keyword", _ALL_OPS, description="author-supplied keyword"),
         "title": FieldSpec("Title", ["contains", "equals"], description="words in the title"),
         "description": FieldSpec(
@@ -85,6 +90,22 @@ COLLECTIONS: Dict[str, Dict[str, FieldSpec]] = {
         "contactPoint.fn": FieldSpec(
             "Author", ["equals", "in", "contains"],
             description="full name of the author / contact person",
+        ),
+        "components.@type": FieldSpec(
+            "Includes", ["in"],
+            values={
+                "DataFile": "Downloadable data files",
+                "Subcollection": "Folders",
+                "AccessPage": "Links to data hosted elsewhere",
+                "RestrictedAccessPage": "Restricted-access pages",
+                "SearchPage": "Search interfaces",
+            },
+            description="kinds of parts the record includes (use only when the user asks for e.g. downloadable files)",
+        ),
+        "accessLevel": FieldSpec(
+            "Access", ["equals", "in"],
+            values={"public": "Public", "restricted public": "Restricted public"},
+            description="whether the data is openly downloadable or requires a request",
         ),
     },
 }
@@ -112,6 +133,8 @@ def describe_schema() -> str:
     for collection, fields in COLLECTIONS.items():
         lines.append("collection: %s" % collection)
         for name, spec in fields.items():
+            if spec.internal:
+                continue
             extra = ""
             if spec.values:
                 extra = " Allowed values: %s." % ", ".join(spec.values)

@@ -36,11 +36,17 @@ def _clean_value(raw: Any) -> str:
     return value
 
 
+_RELATED_KEYS = ("topics", "keywords")
+MAX_RELATED_VALUES = 10
+
+
 class FilterClause(BaseModel):
     """One condition: ``field`` <``op``> ``value`` (``value`` is a list for ``in``).
 
     Accepts either the normalised form ``{"field", "op", "value"}`` or the
     wire form emitted by the LLM: ``{"topic.tag": {"contains": "entropy"}}``.
+    A ``subject`` clause may also name catalogue ``topics`` and ``keywords``
+    that mean the same thing; a record matching any of them also matches.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -48,6 +54,8 @@ class FilterClause(BaseModel):
     field: str
     op: Operator
     value: Union[str, List[str]]
+    topics: List[str] = Field(default_factory=list)
+    keywords: List[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -57,10 +65,23 @@ class FilterClause(BaseModel):
         if len(data) != 1:
             raise ValueError("a filter must contain exactly one field")
         name, cond = next(iter(data.items()))
-        if not isinstance(cond, dict) or len(cond) != 1:
+        if not isinstance(cond, dict):
             raise ValueError("a filter field must have exactly one operator")
-        op, value = next(iter(cond.items()))
-        return {"field": name, "op": op, "value": value}
+        related = {k: cond[k] for k in _RELATED_KEYS if k in cond}
+        ops = {k: v for k, v in cond.items() if k not in _RELATED_KEYS}
+        if len(ops) != 1:
+            raise ValueError("a filter field must have exactly one operator")
+        op, value = next(iter(ops.items()))
+        return {"field": name, "op": op, "value": value, **related}
+
+    @field_validator("topics", "keywords", mode="before")
+    @classmethod
+    def _clean_related(cls, values: Any) -> List[str]:
+        if values is None:
+            return []
+        if not isinstance(values, list):
+            raise ValueError("must be a list of strings")
+        return [_clean_value(v) for v in values[:MAX_RELATED_VALUES]]
 
     @model_validator(mode="after")
     def _check_value_shape(self) -> "FilterClause":
@@ -137,10 +158,12 @@ class NL2FilterRequest(BaseModel):
             raise ValueError("no usable filter was produced")
         for clause in self.filters:
             spec = fields.get(clause.field)
-            if spec is None:
+            if spec is None or spec.internal:
                 raise ValueError("field '%s' is not allowed" % clause.field[:60])
             if clause.op not in spec.ops:
                 raise ValueError("operator '%s' is not allowed on '%s'" % (clause.op, clause.field))
+            if (clause.topics or clause.keywords) and spec.kind != "any":
+                raise ValueError("topics/keywords are not allowed on '%s'" % clause.field)
             if spec.values:
                 canonical = {k.lower(): k for k in spec.values}
                 normalised = []

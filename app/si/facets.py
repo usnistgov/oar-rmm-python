@@ -69,6 +69,15 @@ PIPELINES: Dict[str, List[Dict[str, Any]]] = {
         {"$unwind": "$keyword"},
         {"$addFields": {"_v": "$keyword"}},
     ]),
+    # Collections: the value is the collection id; "label" carries its title.
+    "isPartOf.@id": [
+        {"$unwind": "$isPartOf"},
+        {"$match": {"isPartOf.@id": _PRESENT}},
+        {"$group": {"_id": {"v": "$isPartOf.@id", "r": RECORD_KEY}, "label": {"$first": "$isPartOf.title"}}},
+        {"$group": {"_id": "$_id.v", "count": {"$sum": 1}, "label": {"$first": "$label"}}},
+        {"$sort": {"count": -1, "_id": 1}},
+        {"$project": {"_id": 0, "value": "$_id", "label": {"$ifNull": ["$label", "$_id"]}, "count": 1}},
+    ],
 }
 _KEYS = {name: "f%d" % i for i, name in enumerate(cfg.REFINE_FACET_FIELDS)}
 

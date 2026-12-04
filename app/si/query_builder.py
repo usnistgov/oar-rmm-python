@@ -27,6 +27,23 @@ def _regex(value: str) -> Dict[str, str]:
     return {"$regex": re.escape(value), "$options": "i"}
 
 
+def _word_regex(value: str) -> Dict[str, str]:
+    """Like :func:`_regex` but anchored at a word start, so "ai" does not match "said" or "chain"."""
+    boundary = r"\b" if re.match(r"\w", value) else ""
+    return {"$regex": boundary + re.escape(value), "$options": "i"}
+
+
+def _topic_regex(topics: List[str]) -> Dict[str, str]:
+    """Exact topic labels and their subtopics, tolerant of the stored spacing around ':' ("Physics:Atomic")."""
+    labels = [r"\s*:\s*".join(re.escape(part.strip()) for part in t.split(":")) for t in topics]
+    return {"$regex": r"^(?:%s)(?:\s*:.*)?$" % "|".join(labels), "$options": "i"}
+
+
+def _keyword_regex(keywords: List[str]) -> Dict[str, str]:
+    """Whole keywords, ignoring case; one stored value may hold several joined by ';'."""
+    return {"$regex": r"(?:^|;)\s*(?:%s)\s*(?:;|$)" % "|".join(re.escape(k) for k in keywords), "$options": "i"}
+
+
 def _value_expr(clause: FilterClause, spec: cfg.FieldSpec) -> Any:
     """Compile ``op``/``value`` into the right-hand side of a Mongo condition."""
     values = clause.values()
@@ -37,23 +54,34 @@ def _value_expr(clause: FilterClause, spec: cfg.FieldSpec) -> Any:
     # op == "in"
     if spec.values:
         # Stored values may carry a namespace prefix (e.g. "nrdp:DataPublication"),
-        # so closed-vocabulary fields match by escaped alternation, not exact $in.
-        pattern = "(?:%s)" % "|".join(re.escape(v) for v in values)
+        # so closed-vocabulary fields match the whole value, with or without one.
+        pattern = "^(?:[^:]*:)?(?:%s)$" % "|".join(re.escape(v) for v in values)
         return {"$regex": pattern, "$options": "i"}
     return {"$in": values}
 
 
-def _field_condition(name: str, clause: FilterClause, spec: cfg.FieldSpec) -> Dict[str, Any]:
-    expr = _value_expr(clause, spec)
+def _at_path(name: str, spec: cfg.FieldSpec, expr: Any) -> Dict[str, Any]:
     if spec.kind == "subarray":
         return {spec.parent: {"$elemMatch": {spec.child: expr}}}
     return {name: expr}
 
 
+def _field_condition(name: str, clause: FilterClause, spec: cfg.FieldSpec) -> Dict[str, Any]:
+    return _at_path(name, spec, _value_expr(clause, spec))
+
+
 def _clause_query(clause: FilterClause, spec: cfg.FieldSpec, fields: Dict[str, cfg.FieldSpec]) -> Dict[str, Any]:
     if spec.kind == "any":
-        # Same value against each listed field; any one matching is enough.
-        return {"$or": [_field_condition(name, clause, fields[name]) for name in spec.paths]}
+        # The user's words against each listed field, OR any catalogue topic/keyword
+        # the model matched them to: any one matching is enough.
+        words = _word_regex(clause.values()[0])
+        branches = [_at_path(name, fields[name], words) for name in spec.paths]
+        if clause.topics:
+            topic_expr = _topic_regex(clause.topics)
+            branches += [_at_path(name, fields[name], topic_expr) for name in ("topic.tag", "theme")]
+        if clause.keywords:
+            branches.append({"keyword": _keyword_regex(clause.keywords)})
+        return {"$or": branches}
     return _field_condition(clause.field, clause, spec)
 
 
@@ -114,7 +142,7 @@ def _refine_condition(name: str, values: List[str]) -> Dict[str, Any]:
         # Stored keywords differ in case and one value may hold several keywords joined by ';',
         # while clients send single, lower-cased keywords: match a whole keyword, ignoring case.
         return {name: {"$regex": r"(?:^|;)\s*(?:%s)\s*(?:;|$)" % alternation, "$options": "i"}}
-    if name == "contactPoint.fn":
+    if name in ("contactPoint.fn", "isPartOf.@id"):
         return {name: {"$in": list(values)}}
     raise ValueError("facet field '%s' is not allowed" % name)
 

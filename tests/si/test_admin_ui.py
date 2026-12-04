@@ -10,7 +10,8 @@ from app.routers.admin_ui import UI_DIR
 from app.si import admin_auth
 from tests.si.helpers import ADMIN_KEY, SITestCase
 
-UI_PATHS = ["/admin/si/ui/", "/admin/si/ui/app.js", "/admin/si/ui/app.css"]
+UI_PATHS = ["/admin/ui/", "/admin/ui/app.js", "/admin/ui/app.css",
+            "/admin/ui", "/admin/app.js", "/admin/app.css"]
 
 
 class UICase(SITestCase):
@@ -27,7 +28,7 @@ class TestGating(UICase):
 
     def test_404_when_no_keys_configured(self):
         self.use_settings(ADMIN_KEYS=SecretStr(""))
-        for path in UI_PATHS + ["/admin/si/ui"]:
+        for path in UI_PATHS:
             self.assertEqual(self.client.get(path, follow_redirects=False).status_code, 404, path)
 
     def test_ip_allow_list_applies(self):
@@ -35,22 +36,23 @@ class TestGating(UICase):
         for path in UI_PATHS:
             self.assertEqual(self.client.get(path).status_code, 404, path)
         with patch("app.si.admin_auth.clientip.client_ip", return_value="10.2.3.4"):
-            self.assertEqual(self.client.get("/admin/si/ui/").status_code, 200)
+            self.assertEqual(self.client.get("/admin/ui/").status_code, 200)
 
     def test_only_listed_files_are_served(self):
-        for path in ("/admin/si/ui/secret.txt", "/admin/si/ui/../config.py", "/admin/si/ui/..%2fconfig.py",
-                     "/admin/si/ui/index.html", "/admin/si/ui/%2e%2e/%2e%2e/.env", "/admin/si/ui/app.js.map"):
+        for path in ("/admin/ui/secret.txt", "/admin/ui/../config.py", "/admin/ui/..%2fconfig.py",
+                     "/admin/ui/index.html", "/admin/ui/%2e%2e/%2e%2e/.env", "/admin/ui/app.js.map"):
             self.assertEqual(self.client.get(path).status_code, 404, path)
 
-    def test_bare_path_redirects_relatively(self):
-        res = self.client.get("/admin/si/ui", follow_redirects=False)
-        self.assertEqual(res.status_code, 307)
-        self.assertEqual(res.headers["location"], "ui/")
+    def test_bare_path_serves_page_without_redirect(self):
+        # A redirect to "ui/" loops behind proxies that strip trailing slashes.
+        res = self.client.get("/admin/ui", follow_redirects=False)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.headers["content-type"].startswith("text/html"))
 
     def test_shell_grants_no_data_access(self):
-        self.client.get("/admin/si/ui/")
-        self.assertEqual(self.client.get("/admin/si/status").status_code, 401)
-        self.assertEqual(self.client.get("/admin/si/logs").status_code, 401)
+        self.client.get("/admin/ui/")
+        self.assertEqual(self.client.get("/admin/status").status_code, 401)
+        self.assertEqual(self.client.get("/admin/logs").status_code, 401)
 
     def test_absent_from_openapi(self):
         self.assertNotIn("/admin", self.client.get("/openapi.json").text)
@@ -72,9 +74,9 @@ class TestHeaders(UICase):
             self.assertEqual(res.headers["referrer-policy"], "no-referrer")
 
     def test_content_types(self):
-        self.assertTrue(self.client.get("/admin/si/ui/").headers["content-type"].startswith("text/html"))
-        self.assertTrue(self.client.get("/admin/si/ui/app.js").headers["content-type"].startswith("text/javascript"))
-        self.assertTrue(self.client.get("/admin/si/ui/app.css").headers["content-type"].startswith("text/css"))
+        self.assertTrue(self.client.get("/admin/ui/").headers["content-type"].startswith("text/html"))
+        self.assertTrue(self.client.get("/admin/ui/app.js").headers["content-type"].startswith("text/javascript"))
+        self.assertTrue(self.client.get("/admin/ui/app.css").headers["content-type"].startswith("text/css"))
 
 
 class TestStaticSources(SITestCase):

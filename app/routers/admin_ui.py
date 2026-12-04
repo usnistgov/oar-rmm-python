@@ -1,7 +1,7 @@
-"""Serves the admin console (static HTML/CSS/JS) at ``/admin/si/ui/``.
+"""Serves the admin console (static HTML/CSS/JS) at ``/admin/ui`` (with or without a trailing slash).
 
 The files carry no data: the page asks for the admin key and sends it as
-``X-Admin-Key`` to the authenticated ``/admin/si`` API; the key is held in
+``X-Admin-Key`` to the authenticated ``/admin`` API; the key is held in
 memory only. The files are still gated like the rest of the admin surface
 (404 when no admin key is configured or the client is outside
 ``ADMIN_ALLOWED_CIDRS``). Only the three files below are ever served, so there
@@ -10,7 +10,6 @@ is no directory traversal surface.
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Response
-from fastapi.responses import RedirectResponse
 
 from app.si.admin_auth import require_admin_surface
 
@@ -38,28 +37,30 @@ SECURITY_HEADERS = {
 }
 
 router = APIRouter(dependencies=[Depends(require_admin_surface)], include_in_schema=False)
+# Mounted at the parent (/admin): when the page is opened without a trailing
+# slash, the browser resolves the relative "app.css"/"app.js" there.
+parent_router = APIRouter(dependencies=[Depends(require_admin_surface)], include_in_schema=False)
 
 
 def _file(name: str) -> Response:
     return Response(content=_CONTENT[name], media_type=_FILES[name], headers=SECURITY_HEADERS)
 
 
+# The bare path serves the page instead of redirecting to "ui/": proxies that
+# strip trailing slashes would otherwise turn that redirect into a loop.
+@router.get("")
 @router.get("/")
 def index():
     return _file("index.html")
 
 
-@router.get("")
-def index_redirect():
-    # Relative, so the redirect keeps any proxy prefix (e.g. /rmm).
-    return RedirectResponse("ui/", status_code=307, headers=SECURITY_HEADERS)
-
-
 @router.get("/app.css")
+@parent_router.get("/app.css")
 def stylesheet():
     return _file("app.css")
 
 
 @router.get("/app.js")
+@parent_router.get("/app.js")
 def script():
     return _file("app.js")

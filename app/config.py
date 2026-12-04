@@ -107,12 +107,12 @@ class Settings(BaseSettings):
     SI_BASE_URL: str = "https://api.openai.com/v1"
     SI_LLM_TIMEOUT_S: float = 8.0
     SI_LLM_MAX_CONCURRENCY: int = 4
-    SI_LLM_MAX_OUTPUT_TOKENS: int = 400
+    SI_LLM_MAX_OUTPUT_TOKENS: int = 600
     SI_PRICE_IN_PER_MTOK: float = 0.15   # USD per 1M input tokens
     SI_PRICE_OUT_PER_MTOK: float = 0.60  # USD per 1M output tokens
-    SI_PROMPT_VERSION: str = "nl2filter_v3"
+    SI_PROMPT_VERSION: str = "nl2filter_v4"
 
-    # Runtime limits: defaults here, overridable at runtime via /admin/si/limits.
+    # Runtime limits: defaults here, overridable at runtime via /admin/limits.
     SI_RATE_LIMIT_PER_MIN: int = 10
     SI_REFINE_RATE_LIMIT_PER_MIN: int = 60  # paging/facet/sort requests answered from the cache
     SI_GLOBAL_RATE_LIMIT_PER_MIN: int = 120
@@ -136,7 +136,7 @@ class Settings(BaseSettings):
     SI_TRUSTED_PROXY_HOPS: int = 0  # reverse-proxy hops allowed to set X-Forwarded-For
     IP_HASH_SALT: SecretStr = SecretStr("")  # required for SI to run
 
-    # --- Admin API (/admin/si) ----------------------------------------------
+    # --- Admin API (/admin) ----------------------------------------------
     # ADMIN_KEYS: comma-separated ``name=<sha256 hex of the key>`` pairs.
     ADMIN_KEYS: SecretStr = SecretStr("")
     ADMIN_ALLOWED_CIDRS: str = ""  # comma-separated; empty means no IP restriction

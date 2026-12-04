@@ -1,4 +1,4 @@
-"""Authentication for the private ``/admin/si`` API.
+"""Authentication for the private ``/admin`` API.
 
 Every admin route depends on :func:`require_admin` and receives an
 :class:`AdminIdentity`. To move to JWT/NIST SSO later, replace the body of

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.config import settings
-from app.si import schema_config
+from app.si import schema_config, vocabulary
 from app.si.providers.base import LLMProvider, ProviderError, ProviderResult, scrub
 
 PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
@@ -28,8 +28,8 @@ class TranslationError(Exception):
         self.detail = detail  # scrubbed, for admins and logs only
 
 
-def load_system_prompt(version: str) -> str:
-    """Render ``prompts/<version>.txt`` with the schema allow-list and today's date."""
+def load_system_prompt(version: str, query: str = "") -> str:
+    """Render ``prompts/<version>.txt`` with the schema allow-list, today's date and the catalogue vocabulary."""
     if not re.fullmatch(r"[A-Za-z0-9_]+", version):
         raise TranslationError("PromptVersionInvalid")
     path = PROMPT_DIR / (version + ".txt")
@@ -37,9 +37,18 @@ def load_system_prompt(version: str) -> str:
         template = path.read_text(encoding="utf-8")
     except OSError:
         raise TranslationError("PromptMissing")
-    return template.replace("{schema}", schema_config.describe_schema()).replace(
+    rendered = template.replace("{schema}", schema_config.describe_schema()).replace(
         "{today}", date.today().isoformat()
     )
+    if "{topics}" in rendered or "{keywords}" in rendered or "{types}" in rendered:
+        vocab = vocabulary.get()
+        # Substituted last: catalogue text must not be able to fill the other placeholders.
+        rendered = (
+            rendered.replace("{types}", vocabulary.render_types(vocab))
+            .replace("{keywords}", "\n".join(vocabulary.keyword_candidates(query, vocab)) or "(none)")
+            .replace("{topics}", vocabulary.render_topics(vocab))
+        )
+    return rendered
 
 
 def sanitize_query(text: str, max_len: int) -> str:
@@ -65,7 +74,7 @@ def translate(query: str, provider: LLMProvider, prompt_version: Optional[str] =
     """
     version = prompt_version or settings.SI_PROMPT_VERSION
     context = {
-        "system_prompt": load_system_prompt(version),
+        "system_prompt": load_system_prompt(version, query),
         "max_output_tokens": settings.SI_LLM_MAX_OUTPUT_TOKENS,
         "timeout_s": settings.SI_LLM_TIMEOUT_S,
     }

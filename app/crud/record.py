@@ -39,6 +39,7 @@ FACET_PARAMS = {
     "components": "components.@type",
     "authors": "contactPoint.fn",
     "keywords": "keyword",
+    "collections": "isPartOf.@id",
 }
 
 
@@ -487,6 +488,15 @@ class RecordCRUD(BaseCRUD):
                         *_count_per_record("$keyword"),
                         {"$sort": {"count": -1}},
                     ],
+                    # Collections the records belong to (isPartOf), with their titles
+                    "collections": [
+                        {"$unwind": {"path": "$isPartOf", "preserveNullAndEmptyArrays": False}},
+                        {"$match": {"isPartOf.@id": {"$nin": [None, ""]}}},
+                        {"$group": {"_id": {"value": "$isPartOf.@id", "record": RECORD_KEY},
+                                    "title": {"$first": "$isPartOf.title"}}},
+                        {"$group": {"_id": "$_id.value", "count": {"$sum": 1}, "title": {"$first": "$title"}}},
+                        {"$sort": {"count": -1}},
+                    ],
                 }},
             ]
 
@@ -523,7 +533,7 @@ class RecordCRUD(BaseCRUD):
 
             empty_facets = {
                 "topics": [], "resourceTypes": [], "components": [],
-                "authors": [], "keywords": [],
+                "authors": [], "keywords": [], "collections": [],
             }
 
             if not result:
@@ -555,6 +565,10 @@ class RecordCRUD(BaseCRUD):
                 "keywords": [
                     {"keyword": item["_id"], "count": item["count"]}
                     for item in bucket.get("keywords", []) if item.get("_id")
+                ],
+                "collections": [
+                    {"id": item["_id"], "title": item.get("title") or item["_id"], "count": item["count"]}
+                    for item in bucket.get("collections", []) if item.get("_id")
                 ],
             }
 

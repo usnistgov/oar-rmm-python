@@ -30,6 +30,7 @@ from app.database import connect_db, create_collection_indexes
 from app.routers import paper, record, field, code, patent, api, releaseset, taxonomy, usagemetrics, version, facets, nl_search, admin_si, admin_ui
 from app.config import settings
 from app.si import store as si_store
+from app.si import vocabulary as si_vocabulary
 from app.middleware.metrics_middleware import MetricsMiddleware
 from app.middleware.exceptions import (
     RMMException, ResourceNotFoundException, KeyWordNotFoundException, 
@@ -75,6 +76,7 @@ async def lifespan(app: FastAPI):
         si_store.ensure_indexes()
     except Exception as exc:
         logger.warning(f"SI index setup skipped: {type(exc).__name__}")
+    si_vocabulary.refresh_in_background()
     yield
     logger.info("NIST Resource Metadata Management API shutting down...")
 
@@ -242,8 +244,9 @@ app.include_router(record.router)
 app.include_router(facets.router)
 app.include_router(nl_search.router)
 # Private admin API: hidden from OpenAPI, authenticated per route, fail closed.
-app.include_router(admin_si.router, prefix="/admin/si", include_in_schema=False)
-app.include_router(admin_ui.router, prefix="/admin/si/ui", include_in_schema=False)
+app.include_router(admin_si.router, prefix="/admin", include_in_schema=False)
+app.include_router(admin_ui.router, prefix="/admin/ui", include_in_schema=False)
+app.include_router(admin_ui.parent_router, prefix="/admin", include_in_schema=False)
 app.include_router(paper.router) 
 app.include_router(code.router)
 app.include_router(patent.router)
