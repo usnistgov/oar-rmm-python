@@ -48,7 +48,7 @@ class TestVocabulary(SITestCase):
 
     def test_prompt_carries_topics_types_and_query_keywords(self):
         vocabulary.set_vocabulary(self.vocab)
-        prompt = translator.load_system_prompt("nl2filter_v4", "explainable AI")
+        prompt = translator.load_system_prompt("nl2filter_v5", "explainable AI")
         self.assertIn("Physics: Atomic, molecular, and quantum", prompt)
         self.assertIn("Information Technology: Cybersecurity: Cryptography", prompt)
         self.assertIn("DataPublication (2)", prompt)
@@ -91,6 +91,17 @@ class TestSubjectMatching(RecordsCase):
         self.records.insert_one({"ediid": "e9", "title": "Said the chain", "description": "", "keyword": []})
         self.assertNotIn("e9", self.matches({"contains": "ai"}))
         self.assertIn("e9", self.matches({"contains": "chai"}))
+
+    def test_plural_words_also_match_the_singular(self):
+        self.records.insert_many([
+            {"ediid": "s1", "title": "Semiconductor wafer metrology", "description": "", "keyword": []},
+            {"ediid": "s2", "title": "", "description": "A battery model", "keyword": []},
+            {"ediid": "s3", "title": "Thermal analysis", "description": "", "keyword": []},
+        ])
+        self.assertIn("s1", self.matches({"contains": "semiconductors"}))
+        self.assertIn("s1", self.matches({"contains": "wafer metrology"}))
+        self.assertIn("s2", self.matches({"contains": "batteries"}))
+        self.assertIn("s3", self.matches({"contains": "analysis"}))
 
     def test_model_values_are_grounded_before_use(self):
         set_provider(_Provider({"filters": [{"subject": {

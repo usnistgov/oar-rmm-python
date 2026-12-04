@@ -73,7 +73,7 @@ class TestTranslationCache(RefineCase):
     def test_damaged_entry_is_ignored(self):
         self.data()
         self.db[store.CACHE].update_many({}, {"$set": {"filter": {"collection": "records", "filters": [{"x": 1}]}}})
-        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v4"))
+        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v5"))
         self.data()
         self.assertEqual(len(self.provider.calls), 2)
 

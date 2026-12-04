@@ -110,7 +110,7 @@ class Settings(BaseSettings):
     SI_LLM_MAX_OUTPUT_TOKENS: int = 600
     SI_PRICE_IN_PER_MTOK: float = 0.15   # USD per 1M input tokens
     SI_PRICE_OUT_PER_MTOK: float = 0.60  # USD per 1M output tokens
-    SI_PROMPT_VERSION: str = "nl2filter_v4"
+    SI_PROMPT_VERSION: str = "nl2filter_v5"
 
     # Runtime limits: defaults here, overridable at runtime via /admin/limits.
     SI_RATE_LIMIT_PER_MIN: int = 10

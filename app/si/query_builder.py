@@ -27,8 +27,25 @@ def _regex(value: str) -> Dict[str, str]:
     return {"$regex": re.escape(value), "$options": "i"}
 
 
+def _singular(word: str) -> str:
+    """Rough English singular, so a prefix match also finds the singular form
+    ("semiconductors" -> "semiconductor", "batteries" -> "batter", "boxes" -> "box")."""
+    lower = word.lower()
+    if len(lower) < 4:
+        return word
+    if lower.endswith("ies") and len(lower) > 4:
+        return word[:-3]
+    if lower.endswith(("sses", "shes", "ches", "xes", "zes")):
+        return word[:-2]
+    if lower.endswith("s") and not lower.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
+
+
 def _word_regex(value: str) -> Dict[str, str]:
-    """Like :func:`_regex` but anchored at a word start, so "ai" does not match "said" or "chain"."""
+    """Like :func:`_regex` but anchored at a word start, so "ai" does not match "said" or "chain".
+    The last word is reduced to its singular, and matching is by prefix, so both forms match."""
+    value = re.sub(r"\w+$", lambda m: _singular(m.group(0)), value)
     boundary = r"\b" if re.match(r"\w", value) else ""
     return {"$regex": boundary + re.escape(value), "$options": "i"}
 
