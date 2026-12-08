@@ -27,6 +27,7 @@ import re
 import logging
 import time
 from pymongo import ASCENDING, DESCENDING
+from app.topic_schemes import official_scheme_condition
 from app.middleware.exceptions import (
     IllegalArgumentException, 
     ResourceNotFoundException,
@@ -284,7 +285,7 @@ class ProcessRequest:
 
     @staticmethod
     def _topic_level1_condition(value: str) -> Optional[Dict[str, Any]]:
-        """Condition for ``topic.level1``: a research topic whose first level is one of the values.
+        """Condition for ``topic.level1``: an official research topic whose first level is one of the values.
 
         Topic tags are hierarchical ("Physics: Optical physics"); the first
         level is the part before the first ``:``. That is how the ``topics``
@@ -302,7 +303,8 @@ class ProcessRequest:
         if not values:
             return None
         alternation = "|".join(re.escape(v) for v in values)
-        return {"topic": {"$elemMatch": {"tag": {"$regex": f"^(?:{alternation})(?::|$)", "$options": "i"}}}}
+        return {"topic": {"$elemMatch": {"tag": {"$regex": f"^(?:{alternation})(?::|$)", "$options": "i"},
+                                         "scheme": official_scheme_condition()}}}
 
     @staticmethod
     def _exact_pattern(key: str, value: str) -> str:

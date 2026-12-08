@@ -12,6 +12,7 @@ from app.si import control, store, vocabulary
 from app.si.providers import set_provider
 from app.si.providers.fake_provider import FakeProvider
 
+OFFICIAL = "https://data.nist.gov/od/dm/nist-themes/v1.1"
 ADMIN_KEY = "test-admin-key-1"
 OTHER_KEY = "test-admin-key-2"
 
@@ -52,7 +53,7 @@ def _record(ediid, title, types, topics, keywords, fn, components, modified):
     return {
         "ediid": ediid, "title": title, "description": "About %s" % title.lower(),
         "@type": ["nrdp:%s" % t for t in types] + ["nrdp:PublicDataResource"],
-        "topic": [{"tag": t} for t in topics], "keyword": keywords,
+        "topic": [{"tag": t, "scheme": OFFICIAL} for t in topics], "keyword": keywords,
         "contactPoint": {"fn": fn},
         "components": [{"@type": ["nrdp:%s" % c]} for c in components],
         "modified": modified,

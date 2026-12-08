@@ -8,6 +8,8 @@ from app.middleware.request_processor import ProcessRequest
 from app.middleware.exceptions import ResourceNotFoundException, InternalServerException
 from app.main import app
 
+OFFICIAL = "https://data.nist.gov/od/dm/nist-themes/v1.1"
+
 class TestRecordCRUD(unittest.TestCase):
     def setUp(self):
         self.crud = RecordCRUD()
@@ -71,15 +73,30 @@ class TestRecordCRUD(unittest.TestCase):
         self.assertIn("ResultData", result)
         self.assertIsInstance(result["ResultData"], list)
 
+    def test_topics_facet_and_filter_use_only_the_official_taxonomy(self):
+        self.crud.collection = mongomock.MongoClient().db.records
+        chips = "https://data.nist.gov/od/dm/nist-themes-chipsmetrology/v2.0"
+        self.crud.collection.insert_many([
+            {"ediid": "a", "topic": [{"tag": "Materials: Alloys", "scheme": OFFICIAL},
+                                     {"tag": "Advanced Packaging: BEOL", "scheme": chips}]},
+            {"ediid": "b", "topic": [{"tag": "Materials Research: Semiconductor", "scheme": chips},
+                                     {"tag": "Physics"}]},
+        ])
+        facets = self.crud.run_query({}, {"_id": 0}, external="false")["Facets"]
+        self.assertEqual(facets["topics"], [{"tag": "Materials", "count": 1}])
+        condition = ProcessRequest._topic_level1_condition("Materials, Advanced Packaging")
+        self.assertEqual([d["ediid"] for d in self.crud.collection.find(condition)], ["a"])
+        self.assertEqual(self.crud.collection.count_documents(ProcessRequest._topic_level1_condition("Physics")), 0)
+
     def test_facets_count_a_duplicated_record_once_and_as_a_filter_matches_it(self):
         """A record stored twice with differing copies: counts equal what filtering returns"""
         self.crud.collection = mongomock.MongoClient().db.records
         self.crud.collection.insert_many([
             {"ediid": "a", "@type": ["nrdp:PublicDataResource"], "keyword": ["steel"]},
             {"ediid": "a", "@type": ["nrdp:PublicDataResource", "nrd:SRD"], "keyword": ["steel"],
-             "topic": [{"tag": "Materials: Alloys"}], "contactPoint": {"fn": "Jane Doe"},
+             "topic": [{"tag": "Materials: Alloys", "scheme": OFFICIAL}], "contactPoint": {"fn": "Jane Doe"},
              "components": [{"@type": ["nrdp:DataFile"]}]},
-            {"ediid": "b", "@type": ["nrdp:PublicDataResource"], "topic": [{"tag": "Materials"}]},
+            {"ediid": "b", "@type": ["nrdp:PublicDataResource"], "topic": [{"tag": "Materials", "scheme": OFFICIAL}]},
         ])
 
         def run(query):

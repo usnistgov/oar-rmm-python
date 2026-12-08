@@ -48,7 +48,7 @@ class TestVocabulary(SITestCase):
 
     def test_prompt_carries_topics_types_and_query_keywords(self):
         vocabulary.set_vocabulary(self.vocab)
-        prompt = translator.load_system_prompt("nl2filter_v6", "explainable AI")
+        prompt = translator.load_system_prompt("nl2filter_v7", "explainable AI")
         self.assertIn("Physics: Atomic, molecular, and quantum", prompt)
         self.assertIn("Information Technology: Cybersecurity: Cryptography", prompt)
         self.assertIn("DataPublication (2)", prompt)
@@ -137,7 +137,7 @@ class TestCollectionFilter(RecordsCase):
 
     def test_collections_are_counted_and_listed_in_the_prompt(self):
         self.assertEqual(vocabulary.get().collections["ark:/88434/pdr0-0002"], {"title": "CHIPS METIS Data", "count": 2})
-        prompt = translator.load_system_prompt("nl2filter_v6", "q")
+        prompt = translator.load_system_prompt("nl2filter_v7", "q")
         self.assertIn('"CHIPS METIS Data" (2 records)', prompt)
         self.assertIn('"Forensics Science Data" (1 records)', prompt)
 

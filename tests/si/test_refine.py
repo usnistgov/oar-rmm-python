@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.si import cache, control, store, usage
-from tests.si.helpers import FULLTEXT_IDS, RecordsCase
+from tests.si.helpers import FULLTEXT_IDS, OFFICIAL, RecordsCase
 
 ENTROPY = "about entropy"
 
@@ -73,7 +73,7 @@ class TestTranslationCache(RefineCase):
     def test_damaged_entry_is_ignored(self):
         self.data()
         self.db[store.CACHE].update_many({}, {"$set": {"filter": {"collection": "records", "filters": [{"x": 1}]}}})
-        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v6"))
+        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v7"))
         self.data()
         self.assertEqual(len(self.provider.calls), 2)
 
@@ -279,6 +279,22 @@ class TestFacets(RefineCase):
         # e3 has two Materials leaves but is one record
         self.assertEqual(self.counts(self.data(), "topic.tag"), {"Materials": 2, "Physics": 2, "Astronomy": 1})
 
+    def test_only_official_taxonomy_topics_are_research_topics(self):
+        chips = "https://data.nist.gov/od/dm/nist-themes-chipsmetrology/v1.0"
+        self.records.update_one({"ediid": "e1"}, {"$push": {"topic": {"$each": [
+            {"tag": "Advanced Packaging: Materials and Substrates", "scheme": chips},
+            {"tag": "Forensic Science"},
+        ]}}})
+        self.records.update_one({"ediid": "e5"}, {"$set": {"topic": [
+            {"tag": "Materials: Alloys", "scheme": chips},
+            {"tag": "Astronomy", "scheme": "https://www.nist.gov/od/dm/nist-themes/v1.0"},
+        ]}})
+        counts = self.counts(self.data(), "topic.tag")
+        self.assertEqual(counts, {"Materials": 2, "Physics": 2, "Astronomy": 1})
+        picked = self.data(refine={"facets": {"topic.tag": ["Materials"]}})
+        self.assertEqual(self.ids(picked), ["e1", "e3"])  # e5's Materials tag is a CHIPS one
+        self.assertEqual(self.data(refine={"facets": {"topic.tag": ["Advanced Packaging"]}})["ResultCount"], 0)
+
     def test_every_value_is_returned(self):
         # The portal's keyword and author boxes suggest from this list, so it must be complete
         self.records.insert_many(
@@ -292,7 +308,7 @@ class TestFacets(RefineCase):
         self.records.insert_many([
             {"ediid": "d1", "title": "Entropy draft", "keyword": ["entropy"]},
             {"ediid": "d1", "title": "Entropy draft", "keyword": ["entropy"],
-             "topic": [{"tag": "Astronomy: Stars"}], "contactPoint": {"fn": "Levine"}},
+             "topic": [{"tag": "Astronomy: Stars", "scheme": OFFICIAL}], "contactPoint": {"fn": "Levine"}},
         ])
         data = self.data()
         self.assertEqual(data["ResultCount"], 5)

@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from app.crud.record import RECORD_KEY
 from app.si import schema_config as cfg
+from app.topic_schemes import official_scheme_condition
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +47,10 @@ def _distinct_per_record(stages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 PIPELINES: Dict[str, List[Dict[str, Any]]] = {
-    # Research topics are level 1 only: the part before the first ':'.
+    # Research topics are level 1 only (the part before the first ':'), official taxonomy only.
     "topic.tag": _distinct_per_record([
         {"$unwind": "$topic"},
+        {"$match": {"topic.scheme": official_scheme_condition()}},
         {"$addFields": {"_v": {"$arrayElemAt": [{"$split": ["$topic.tag", ":"]}, 0]}}},
     ]),
     "@type": _distinct_per_record([

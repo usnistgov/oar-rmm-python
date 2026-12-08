@@ -10,6 +10,7 @@ from datetime import date
 from typing import Any, Dict, List
 
 from app.si import schema_config as cfg
+from app.topic_schemes import official_scheme_condition
 from app.si.models import FilterClause, NL2FilterRequest
 
 SAFE_OPERATORS = frozenset(
@@ -153,8 +154,10 @@ def _refine_condition(name: str, values: List[str]) -> Dict[str, Any]:
     """One facet field's selection: values are ORed, every value is escaped."""
     alternation = "|".join(re.escape(v) for v in values)
     if name == "topic.tag":
-        # Facet values are the part before the first ':' ("Physics" covers "Physics: Optics").
-        return {"topic": {"$elemMatch": {"tag": {"$regex": "^(?:%s)(?::|$)" % alternation, "$options": "i"}}}}
+        # Facet values are the part before the first ':' ("Physics" covers "Physics: Optics"),
+        # and, like the facet counts, only official-taxonomy topics are considered.
+        return {"topic": {"$elemMatch": {"tag": {"$regex": "^(?:%s)(?::|$)" % alternation, "$options": "i"},
+                                         "scheme": official_scheme_condition()}}}
     if name in ("@type", "components.@type"):
         # Namespace prefixes ("nrdp:DataFile") are hidden from clients, so match with or without one.
         return {name: {"$regex": "^(?:[^:]*:)?(?:%s)$" % alternation, "$options": "i"}}

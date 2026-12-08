@@ -18,6 +18,7 @@ import time
 from app.crud.base import BaseCRUD
 from app.config import settings
 from app.database import db
+from app.topic_schemes import official_scheme_condition
 import logging
 import re
 from app.middleware.request_processor import ProcessRequest
@@ -449,12 +450,14 @@ class RecordCRUD(BaseCRUD):
                 {"$facet": {
                     # Total matched count (unpaginated), one per record
                     "total": [{"$group": {"_id": RECORD_KEY}}, {"$count": "count"}],
-                    # Research topics — level-1 only (part before first ':').
+                    # Research topics — level-1 only (part before first ':'),
+                    # official NIST taxonomy only (see app.topic_schemes).
                     # Counts DISTINCT records per top-level topic, so multiple
                     # leaf tags on one record (e.g. two "Physics:*" sub-topics)
                     # contribute a single count, not one per leaf.
                     "topics": [
                         {"$unwind": {"path": "$topic", "preserveNullAndEmptyArrays": False}},
+                        {"$match": {"topic.scheme": official_scheme_condition()}},
                         {"$addFields": {
                             "_level1Tag": {
                                 "$arrayElemAt": [{"$split": ["$topic.tag", ":"]}, 0]
