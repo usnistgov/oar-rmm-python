@@ -41,6 +41,8 @@ class Vocabulary:
     topic_counts: Dict[str, int] = field(default_factory=dict)
     keywords: Dict[str, int] = field(default_factory=dict)
     types: Dict[str, int] = field(default_factory=dict)
+    # Collection id -> {"title": ..., "count": ...}
+    collections: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     _keyword_tokens: Dict[str, List[str]] = field(default_factory=dict, repr=False)
     _topic_prefixes: Dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -93,6 +95,7 @@ def build(docs: Iterable[Dict[str, Any]]) -> Vocabulary:
     topic_counts: Counter = Counter()
     keywords: Counter = Counter()
     types: Counter = Counter()
+    collections: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
         tags = [t.get("tag") for t in doc.get("topic") or [] if isinstance(t, dict)]
         tags += list(doc.get("theme") or [])
@@ -106,7 +109,13 @@ def build(docs: Iterable[Dict[str, Any]]) -> Vocabulary:
         topic_counts.update(seen)
         keywords.update({k for raw in doc.get("keyword") or [] for k in split_keywords(raw)})
         types.update({_strip_namespace(t) for t in doc.get("@type") or [] if isinstance(t, str)})
-    return Vocabulary(topics=topics, topic_counts=dict(topic_counts), keywords=dict(keywords), types=dict(types))
+        for parent in {(p.get("@id"), p.get("title")) for p in doc.get("isPartOf") or [] if isinstance(p, dict)}:
+            cid, title = _clean(parent[0]), _clean(parent[1])
+            if cid:
+                entry = collections.setdefault(cid, {"title": title or cid, "count": 0})
+                entry["count"] += 1
+    return Vocabulary(topics=topics, topic_counts=dict(topic_counts), keywords=dict(keywords), types=dict(types),
+                      collections=collections)
 
 
 # --- cached instance -------------------------------------------------------
@@ -128,7 +137,7 @@ def set_vocabulary(vocab: Optional[Vocabulary]) -> None:
 def _load_from_db() -> Vocabulary:
     from app.crud.record import record_crud
 
-    projection = {"_id": 0, "keyword": 1, "topic.tag": 1, "theme": 1, "@type": 1}
+    projection = {"_id": 0, "keyword": 1, "topic.tag": 1, "theme": 1, "@type": 1, "isPartOf.@id": 1, "isPartOf.title": 1}
     return build(record_crud.collection.find({}, projection))
 
 
@@ -209,6 +218,35 @@ def render_types(vocab: Vocabulary) -> str:
     if not vocab.types:
         return "(not available)"
     return ", ".join("%s (%d)" % (t, n) for t, n in sorted(vocab.types.items(), key=lambda i: -i[1]))
+
+
+MAX_PROMPT_COLLECTIONS = 100
+
+
+def render_collections(vocab: Vocabulary) -> str:
+    """One collection per line, largest first: ``"Title" (N records)``."""
+    ranked = sorted(vocab.collections.values(), key=lambda e: (-e["count"], e["title"].lower()))
+    lines = ['"%s" (%d records)' % (e["title"], e["count"]) for e in ranked[:MAX_PROMPT_COLLECTIONS]]
+    return "\n".join(lines) or "(none)"
+
+
+def collection_ids(names: List[str], vocab: Vocabulary) -> List[str]:
+    """Map collection titles (or ids) the model named to the ids the catalogue really has."""
+    by_key: Dict[str, str] = {}
+    for cid, entry in vocab.collections.items():
+        by_key.setdefault(cid.lower(), cid)
+        by_key.setdefault(entry["title"].lower(), cid)
+    out: List[str] = []
+    for name in names:
+        cid = by_key.get((_clean(name) or "").lower())
+        if cid and cid not in out:
+            out.append(cid)
+    return out
+
+
+def collection_title(cid: str, vocab: Vocabulary) -> str:
+    entry = vocab.collections.get(cid)
+    return entry["title"] if entry else cid
 
 
 def ground(topics: List[str], keywords: List[str], vocab: Vocabulary):

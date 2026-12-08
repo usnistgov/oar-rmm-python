@@ -2,6 +2,7 @@
 from typing import Any, Dict, List
 
 from app.si import schema_config as cfg
+from app.si import vocabulary
 from app.si.models import NL2FilterRequest
 
 EN_DASH = "\u2013"
@@ -32,7 +33,11 @@ def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for clause in flt.filters:
         spec = fields[clause.field]
-        names = [spec.values.get(v, v) if spec.values else v for v in clause.values()]
+        if spec.kind == "collection":
+            vocab = vocabulary.get()
+            names = [vocabulary.collection_title(v, vocab) for v in clause.values()]
+        else:
+            names = [spec.values.get(v, v) if spec.values else v for v in clause.values()]
         out.append({"label": spec.label, "value": ", ".join(names)})
         if clause.topics:
             out.append({"label": "Also matching topics", "value": ", ".join(clause.topics)})

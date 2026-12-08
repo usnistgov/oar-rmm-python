@@ -8,6 +8,8 @@ Field ``kind`` selects how a condition is compiled:
 
 - ``scalar``   plain/array-of-scalar field        -> ``{path: ...}``
 - ``subarray`` array of sub-documents (``topic``) -> ``{parent: {$elemMatch: {child: ...}}}``
+- ``collection`` collection membership: values are collection ids (``isPartOf.@id``);
+               the model names titles, which are mapped to ids before use
 - ``any``      virtual field: matches if ANY of ``paths`` (other fields of the same
                collection) matches -> ``{$or: [...]}``
 """
@@ -90,6 +92,10 @@ COLLECTIONS: Dict[str, Dict[str, FieldSpec]] = {
         "contactPoint.fn": FieldSpec(
             "Author", ["equals", "in", "contains"],
             description="full name of the author / contact person",
+        ),
+        "partOf": FieldSpec(
+            "Collection", ["in"], kind="collection",
+            description="the named collection(s) the record belongs to; use the exact titles listed under CATALOGUE COLLECTIONS",
         ),
         "components.@type": FieldSpec(
             "Includes", ["in"],

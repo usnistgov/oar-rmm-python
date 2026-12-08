@@ -93,17 +93,36 @@ def _obtain_filter(query: str, ip_hash: str, limits: control.Limits,
     if not outcome.ok:
         log["fallback"] = "invalid_json"
         return None
-    _ground(outcome.model)
+    errors = _ground(outcome.model)
+    if errors:
+        log.update(fallback="invalid_json", validation_ok=False, validation_errors=errors)
+        return None
     log["generated_filter"] = outcome.model.model_dump(mode="json")
     return outcome.model, cache.put(query, settings.SI_PROMPT_VERSION, outcome.model)
 
 
-def _ground(flt: NL2FilterRequest) -> None:
-    """Drop any topic/keyword the model named that the catalogue does not actually have."""
+def _ground(flt: NL2FilterRequest) -> List[str]:
+    """Check the model's catalogue values against what the catalogue really has.
+
+    Unknown topics/keywords are dropped; collection titles become collection ids,
+    and a collection filter naming no known collection is removed. Returns
+    errors when nothing usable is left.
+    """
     vocab = vocabulary.get()
+    kept = []
     for clause in flt.filters:
         if clause.topics or clause.keywords:
             clause.topics, clause.keywords = vocabulary.ground(clause.topics, clause.keywords, vocab)
+        if schema_config.fields_for(flt.collection)[clause.field].kind == "collection":
+            ids = vocabulary.collection_ids(clause.values(), vocab)
+            if not ids:
+                continue
+            clause.value = ids
+        kept.append(clause)
+    flt.filters = kept
+    if not kept and flt.dateRange is None:
+        return ["no known collection was named"]
+    return []
 
 
 def _sanitized_refine(selections: Dict[str, List[str]], sort: Optional[str]) -> Optional[Dict[str, Any]]:

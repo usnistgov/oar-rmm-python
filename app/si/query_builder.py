@@ -99,6 +99,9 @@ def _clause_query(clause: FilterClause, spec: cfg.FieldSpec, fields: Dict[str, c
         if clause.keywords:
             branches.append({"keyword": _keyword_regex(clause.keywords)})
         return {"$or": branches}
+    if spec.kind == "collection":
+        # Values were mapped to collection ids (isPartOf.@id) when the filter was grounded.
+        return {"isPartOf": {"$elemMatch": {"@id": {"$in": clause.values()}}}}
     return _field_condition(clause.field, clause, spec)
 
 

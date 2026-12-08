@@ -40,12 +40,13 @@ def load_system_prompt(version: str, query: str = "") -> str:
     rendered = template.replace("{schema}", schema_config.describe_schema()).replace(
         "{today}", date.today().isoformat()
     )
-    if "{topics}" in rendered or "{keywords}" in rendered or "{types}" in rendered:
+    if any(p in rendered for p in ("{topics}", "{keywords}", "{types}", "{collections}")):
         vocab = vocabulary.get()
         # Substituted last: catalogue text must not be able to fill the other placeholders.
         rendered = (
             rendered.replace("{types}", vocabulary.render_types(vocab))
             .replace("{keywords}", "\n".join(vocabulary.keyword_candidates(query, vocab)) or "(none)")
+            .replace("{collections}", vocabulary.render_collections(vocab))
             .replace("{topics}", vocabulary.render_topics(vocab))
         )
     return rendered

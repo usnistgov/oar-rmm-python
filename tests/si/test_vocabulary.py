@@ -48,7 +48,7 @@ class TestVocabulary(SITestCase):
 
     def test_prompt_carries_topics_types_and_query_keywords(self):
         vocabulary.set_vocabulary(self.vocab)
-        prompt = translator.load_system_prompt("nl2filter_v5", "explainable AI")
+        prompt = translator.load_system_prompt("nl2filter_v6", "explainable AI")
         self.assertIn("Physics: Atomic, molecular, and quantum", prompt)
         self.assertIn("Information Technology: Cybersecurity: Cryptography", prompt)
         self.assertIn("DataPublication (2)", prompt)
@@ -116,3 +116,44 @@ class TestSubjectMatching(RecordsCase):
         res = TestClient(app).post("/search/nl", json={"query": query})
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
+
+
+CHIPS = {"@id": "ark:/88434/pdr0-0002", "title": "CHIPS METIS Data"}
+FORENSICS = {"@id": "ark:/88434/pdr0-0001", "title": "Forensics Science Data"}
+
+
+class TestCollectionFilter(RecordsCase):
+    def setUp(self):
+        super().setUp()
+        self.records.update_many({"ediid": {"$in": ["e1", "e4"]}}, {"$set": {"isPartOf": [CHIPS]}})
+        self.records.update_one({"ediid": "e2"}, {"$set": {"isPartOf": [FORENSICS]}})
+        vocabulary.set_vocabulary(vocabulary.build(self.records.find({}, {"_id": 0})))
+
+    def search(self, output, query="q"):
+        set_provider(_Provider(output))
+        res = TestClient(app).post("/search/nl", json={"query": query})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()
+
+    def test_collections_are_counted_and_listed_in_the_prompt(self):
+        self.assertEqual(vocabulary.get().collections["ark:/88434/pdr0-0002"], {"title": "CHIPS METIS Data", "count": 2})
+        prompt = translator.load_system_prompt("nl2filter_v6", "q")
+        self.assertIn('"CHIPS METIS Data" (2 records)', prompt)
+        self.assertIn('"Forensics Science Data" (1 records)', prompt)
+
+    def test_collection_and_subject_combine(self):
+        data = self.search({"filters": [{"partOf": {"in": ["chips metis data"]}},
+                                        {"subject": {"contains": "alloys"}}]})
+        self.assertEqual(self.ids(data), ["e1", "e4"])
+        self.assertIsNone(data["nl2filter"]["fallback"])
+        rows = {r["label"]: r["value"] for r in data["nl2filter"]["interpretation"]}
+        self.assertEqual(rows["Collection"], "CHIPS METIS Data")
+
+    def test_collection_only_and_by_id(self):
+        self.assertEqual(self.ids(self.search({"filters": [{"partOf": {"in": ["ark:/88434/pdr0-0001"]}}]})), ["e2"])
+
+    def test_unknown_collection_is_dropped(self):
+        data = self.search({"filters": [{"partOf": {"in": ["No Such Collection"]}}, {"subject": {"contains": "alloys"}}]})
+        self.assertEqual(self.ids(data), ["e1", "e4"])
+        data = self.search({"filters": [{"partOf": {"in": ["No Such Collection"]}}]}, query="other")
+        self.assertEqual(data["nl2filter"]["fallback"], "invalid_json")
