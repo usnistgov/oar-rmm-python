@@ -20,6 +20,8 @@ from app.si.providers.base import ProviderError, scrub
 
 logger = logging.getLogger(__name__)
 
+MAX_SUGGESTIONS = 3
+
 
 def _record_llm_success(res, limits: control.Limits, log: Dict[str, Any]) -> None:
     """Spend and breaker accounting for a completed LLM call."""
@@ -104,25 +106,66 @@ def _obtain_filter(query: str, ip_hash: str, limits: control.Limits,
 def _ground(flt: NL2FilterRequest) -> List[str]:
     """Check the model's catalogue values against what the catalogue really has.
 
-    Unknown topics/keywords are dropped; collection titles become collection ids,
-    and a collection filter naming no known collection is removed. Returns
-    errors when nothing usable is left.
+    Unknown topics/keywords are dropped; collection names become collection ids,
+    and a collection filter naming no known collection is removed and listed in
+    ``flt.ignored`` so the user sees it was not applied. Returns errors when
+    nothing usable is left.
     """
     vocab = vocabulary.get()
     kept = []
+    ignored: List[str] = []
     for clause in flt.filters:
         if clause.topics or clause.keywords:
             clause.topics, clause.keywords = vocabulary.ground(clause.topics, clause.keywords, vocab)
         if schema_config.fields_for(flt.collection)[clause.field].kind == "collection":
             ids = vocabulary.collection_ids(clause.values(), vocab)
             if not ids:
+                ignored.extend(clause.values())
                 continue
             clause.value = ids
         kept.append(clause)
     flt.filters = kept
+    flt.ignored = ignored[:10]
     if not kept and flt.dateRange is None:
         return ["no known collection was named"]
     return []
+
+
+def _is_subject(flt: NL2FilterRequest, clause) -> bool:
+    return schema_config.fields_for(flt.collection)[clause.field].kind == "any"
+
+
+def _relax(flt: NL2FilterRequest) -> Optional[Tuple[NL2FilterRequest, List[str]]]:
+    """Drop the subjects that match no record on their own, when something else is left.
+
+    A descriptive phrase the catalogue never uses ("smaller than an atom") would
+    otherwise empty an AND of otherwise good conditions. Returns the reduced
+    filter and the user words that were ignored, or ``None`` when nothing can be
+    dropped. OR filters are left alone: one empty branch cannot empty them.
+    """
+    if flt.logic != "AND" or len(flt.filters) < 2:
+        return None
+    dead = [c for c in flt.filters
+            if _is_subject(flt, c) and executor.count_structured(flt.model_copy(update={"filters": [c], "dateRange": None})) == 0]
+    kept = [c for c in flt.filters if c not in dead]
+    if not dead or not kept:
+        return None
+    return flt.model_copy(update={"filters": kept}), [c.values()[0] for c in dead]
+
+
+def _suggest(flt: NL2FilterRequest) -> List[Dict[str, Any]]:
+    """Broader searches that do match, built from the model's ``broader`` terms (never auto-applied)."""
+    out: List[Dict[str, Any]] = []
+    for i, clause in enumerate(flt.filters):
+        for term in clause.broader if _is_subject(flt, clause) else []:
+            if len(out) >= MAX_SUGGESTIONS:
+                return out
+            wider = clause.model_copy(update={"value": term, "topics": [], "keywords": [], "alternatives": [], "broader": []})
+            candidate = flt.model_copy(update={"filters": flt.filters[:i] + [wider] + flt.filters[i + 1:]})
+            count = executor.count_structured(candidate)
+            if count:
+                out.append({"replaces": clause.values()[0], "term": term, "count": count})
+    return out
 
 
 def _sanitized_refine(selections: Dict[str, List[str]], sort: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -167,6 +210,7 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
             obtained = None
 
         outcome = None
+        suggestions: List[Dict[str, Any]] = []
         if obtained:
             flt, key = obtained
             try:
@@ -174,22 +218,33 @@ def handle(body: NLSearchBody, ip_hash: str, user_agent: str = "") -> Dict[str, 
                 if outcome.result["ResultCount"] == 0 and (not selections or executor.count_structured(flt) == 0):
                     # The interpretation matches nothing on its own. (A refinement that merely
                     # narrows a real match to zero is a legitimate empty result, not a fallback.)
-                    log["fallback"] = "no_results"
                     outcome = None
+                    relaxed = _relax(flt)
+                    if relaxed is not None:
+                        kept, ignored = relaxed
+                        retry = executor.search_structured(kept, selections, client_sort or kept.sort, body.page, body.size)
+                        if retry.result["ResultCount"] > 0:
+                            outcome, flt = retry, kept
+                            log["relaxed"] = ignored
+                    if outcome is None:
+                        log["fallback"] = "no_results"
+                        suggestions = _suggest(obtained[0])
+                        log["suggestions"] = suggestions or None
             except Exception as exc:
                 log.update(fallback="llm_unavailable", error_class=type(exc).__name__,
                            error_detail=scrub("%s: %s" % (type(exc).__name__, exc)))
                 logger.error("SI structured query failed, falling back: %s", type(exc).__name__)
                 outcome = None
             if outcome is not None:
-                interp = interpretation.render_interpretation(flt)
+                interp = interpretation.render_interpretation(flt, ignored=list(flt.ignored) + (log.get("relaxed") or []))
                 filter_id = key
         if outcome is None:
             fallback_sort = client_sort or (obtained[0].sort if obtained else None)
             outcome = executor.search_fulltext(query, selections, fallback_sort, body.page, body.size)
 
         result = outcome.result
-        result["nl2filter"] = {"fallback": log.get("fallback"), "interpretation": interp, "filterId": filter_id}
+        result["nl2filter"] = {"fallback": log.get("fallback"), "interpretation": interp, "filterId": filter_id,
+                               "suggestions": suggestions}
         log["result_count"] = result.get("ResultCount", 0)
         log["facet_latency_ms"] = outcome.facet_ms
         return result

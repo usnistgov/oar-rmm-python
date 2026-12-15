@@ -46,6 +46,14 @@ def _public_state(entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return {k: _iso(v) for k, v in entry.items()}
 
 
+def portal_search_url() -> Optional[str]:
+    """The portal search URL template for "Open in portal" links, if configured and well formed."""
+    url = (settings.SI_PORTAL_SEARCH_URL or "").strip()
+    if url.startswith(("https://", "http://")) and "{q}" in url and len(url) <= 500:
+        return url
+    return None
+
+
 def _status_payload() -> Dict[str, Any]:
     state = control.get_state(force=True)
     limits = control.get_limits()
@@ -66,6 +74,8 @@ def _status_payload() -> Dict[str, Any]:
         "changed_by": state.changed_by,
         "changed_at": _iso(state.changed_at),
         "tripped_by": state.tripped_by,
+        "prompt_version": settings.SI_PROMPT_VERSION,
+        "portal_search_url": portal_search_url(),
         "budget": {
             "used": used,
             "daily_token_budget": limits.daily_token_budget,
@@ -135,11 +145,15 @@ def get_logs(
     q: Optional[str] = Query(None, max_length=200, description="query text contains"),
     cursor: Optional[str] = Query(None, max_length=200),
     limit: int = Query(stats.DEFAULT_PAGE_SIZE, ge=1, le=stats.MAX_PAGE_SIZE),
+    prompt_version: Optional[str] = Query(None, pattern="^[A-Za-z0-9_]{1,40}$"),
+    zero_results: Optional[bool] = None,
+    cache_hit: Optional[bool] = None,
 ):
     """Query log, newest first, cursor-paginated."""
     since, until = _aware(since), _aware(until)
     try:
-        return stats.query_logs(since, until, fallback, client_ip_hash, q, cursor, limit)
+        return stats.query_logs(since, until, fallback, client_ip_hash, q, cursor, limit,
+                                prompt_version=prompt_version, zero_results=zero_results, cache_hit=cache_hit)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid cursor")
 

@@ -7,7 +7,7 @@ query is checked against an operator allow-list as defence in depth.
 """
 import re
 from datetime import date
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.si import schema_config as cfg
 from app.topic_schemes import official_scheme_condition
@@ -43,12 +43,70 @@ def _singular(word: str) -> str:
     return word
 
 
-def _word_regex(value: str) -> Dict[str, str]:
-    """Like :func:`_regex` but anchored at a word start, so "ai" does not match "said" or "chain".
-    The last word is reduced to its singular, and matching is by prefix, so both forms match."""
-    value = re.sub(r"\w+$", lambda m: _singular(m.group(0)), value)
+_ACRONYM = re.compile(r"([A-Z][A-Z0-9]{1,4})(?:e?s)?")
+
+
+def _whole_word_base(word: str) -> Optional[str]:
+    """The base form when ``word`` must match as a whole word, else ``None``.
+
+    Very short words and acronyms ("ai", "AI", "DNA", "SRDs") would otherwise
+    prefix-match unrelated words ("air", "aims", "DNase"); longer words keep
+    prefix matching so "bio" still finds "bioscience" and "cyber" "cybersecurity".
+    Acronyms are recognised by their capitals, as written by the user.
+    """
+    acronym = _ACRONYM.fullmatch(word)
+    if acronym:
+        return acronym.group(1)
+    return word if len(word) <= 2 else None
+
+
+_SEPARATORS = re.compile(r"[\s\-_]+")
+_FLEX_SEP = r"[\s\-_]*"
+_FLEX_JOIN = r"[\s\-_]?"
+
+
+def _flex(text: str) -> str:
+    """Escape ``text`` for a regex in which word separators are interchangeable.
+
+    Hyphens, spaces and underscores match each other or nothing, and a
+    letter/digit boundary may carry one: "polyamide-12" also matches
+    "polyamide 12" and "polyamide12", "x-ray" matches "x ray" and "xray".
+    """
+    out: List[str] = []
+    prev = ""
+    for chunk in re.findall(r"[^\W\d_]+|\d+|[\s\-_]+|.", text):
+        if _SEPARATORS.fullmatch(chunk):
+            out.append(_FLEX_SEP)
+            prev = ""
+            continue
+        kind = "a" if chunk[0].isalpha() else "d" if chunk[0].isdigit() else ""
+        if prev and kind and kind != prev:
+            out.append(_FLEX_JOIN)
+        out.append(re.escape(chunk))
+        prev = kind
+    return "".join(out)
+
+
+def _word_pattern(value: str) -> str:
+    """Regex source for one phrase, anchored at a word start ("ai" does not match "said").
+
+    The last word is reduced to its singular and matched as a prefix, so both
+    forms match. Short words and acronyms instead match as a whole word with an
+    optional plural ending, so "AI" finds "AI" and "AIs" but not "air".
+    """
+    head, last = re.match(r"(.*?)(\w*)$", value, re.DOTALL).groups()
     boundary = r"\b" if re.match(r"\w", value) else ""
-    return {"$regex": boundary + re.escape(value), "$options": "i"}
+    base = _whole_word_base(last) if last else None
+    if base is not None:
+        return boundary + _flex(head + base) + r"(?:e?s)?\b"
+    return boundary + _flex(head + _singular(last))
+
+
+def _word_regex(*values: str) -> Dict[str, str]:
+    """Match any of ``values`` (the user's words and their alternatives), see :func:`_word_pattern`."""
+    patterns = [_word_pattern(v) for v in values]
+    source = patterns[0] if len(patterns) == 1 else "(?:%s)" % "|".join(patterns)
+    return {"$regex": source, "$options": "i"}
 
 
 def _topic_regex(topics: List[str]) -> Dict[str, str]:
@@ -90,9 +148,9 @@ def _field_condition(name: str, clause: FilterClause, spec: cfg.FieldSpec) -> Di
 
 def _clause_query(clause: FilterClause, spec: cfg.FieldSpec, fields: Dict[str, cfg.FieldSpec]) -> Dict[str, Any]:
     if spec.kind == "any":
-        # The user's words against each listed field, OR any catalogue topic/keyword
-        # the model matched them to: any one matching is enough.
-        words = _word_regex(clause.values()[0])
+        # The user's words (and other names for the same thing) against each listed
+        # field, OR any catalogue topic/keyword the model matched them to.
+        words = _word_regex(clause.values()[0], *clause.alternatives)
         branches = [_at_path(name, fields[name], words) for name in spec.paths]
         if clause.topics:
             topic_expr = _topic_regex(clause.topics)

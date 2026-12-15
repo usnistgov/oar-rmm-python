@@ -8,8 +8,8 @@
   const app = document.getElementById("app");
   const SVGNS = "http://www.w3.org/2000/svg";
 
-  const S = { key: null, view: "overview", window: "24h", token: 0, idle: null, refresh: null, toast: null };
-  const logsState = { fallback: "", q: "", items: [], cursor: null };
+  const S = { key: null, view: "overview", window: "24h", token: 0, idle: null, refresh: null, toast: null, status: null };
+  const logsState = { fallback: "", q: "", prompt: "", zero: "", cache: "", since: "", until: "", client: "", items: [], cursor: null };
 
   const OUTCOMES = {
     none: "Understood", disabled: "Switched off", rate_limited: "Rate limited", budget_exceeded: "Over budget",
@@ -181,6 +181,8 @@
     clearTimeout(S.idle);
     clearInterval(S.refresh);
     logsState.items = []; logsState.cursor = null;
+    if (drawer) closeDrawer();
+    S.status = null;
     renderLogin(message || "");
   }
 
@@ -194,7 +196,7 @@
       button.disabled = true; error.textContent = "";
       S.key = input.value;
       try {
-        await api("/status", { noLock: true });
+        S.status = await api("/status", { noLock: true });
         input.value = "";
         startSession();
       } catch (err) {
@@ -216,7 +218,7 @@
   function autoRefresh() {
     if (!S.key || document.hidden || document.querySelector("dialog[open]")) return;
     if (S.view === "overview") renderView(true);
-    else if (S.view === "logs" && !document.querySelector("tr.row[aria-expanded='true']") && !document.querySelector("#view form:focus-within")) renderView(true);
+    else if (S.view === "logs") { checkNewLogs(); refreshPill(); }
     else refreshPill();
   }
   document.addEventListener("visibilitychange", autoRefresh);
@@ -250,12 +252,14 @@
   }
 
   function navigate(view) {
+    if (drawer) closeDrawer();
     S.view = view;
     app.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", t.dataset.view === view ? "page" : "false"));
     renderView();
   }
 
   function setPill(status) {
+    S.status = status;
     if (!pill) return;
     const on = status.enabled;
     pill.replaceChildren(h("span", { class: "dot " + (on ? "on" : "off") }), h("span", {}, on ? "Search on" : "Search off"));
@@ -471,46 +475,168 @@
 
   // ---------- Logs ----------
   function outcomeOf(item) {
-    if (!item.fallback) return ["on", OUTCOMES.none];
+    if (!item.fallback) return item.relaxed && item.relaxed.length ? ["warn", "Partly understood"] : ["on", OUTCOMES.none];
     if (item.blocked_reason === "blocklist") return ["off", "Blocked"];
     return ["warn", OUTCOMES[item.fallback] || item.fallback];
   }
 
-  function logRow(item) {
-    const [dot, label] = outcomeOf(item);
-    const detail = h("tr", { class: "detail", hidden: true }, h("td", { colspan: 6 }, logDetail(item)));
-    const row = h("tr", { class: "row", tabindex: "0", "aria-expanded": "false" },
-      h("td", { class: "num faint" }, when(item.timestamp)),
-      h("td", {}, h("span", { class: "outcome" }, h("span", { class: "dot " + dot }), label)),
-      h("td", { class: "q", title: item.query_text || "" }, item.query_text || "–"),
-      h("td", { class: "r num" }, fmtMs(item.total_latency_ms)),
-      h("td", { class: "r num" }, fmtInt((item.tokens_in || 0) + (item.tokens_out || 0))),
-      h("td", { class: "mono" }, (item.client_ip_hash || "").slice(0, 8)));
-    const toggle = () => { detail.hidden = !detail.hidden; row.setAttribute("aria-expanded", String(!detail.hidden)); };
-    row.addEventListener("click", toggle);
-    row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
-    return [row, detail];
+  // Clipboard API where available (HTTPS, localhost); a hidden textarea otherwise.
+  async function copyText(text, what) {
+    const value = String(text == null ? "" : text);
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(value);
+      else {
+        const area = h("textarea", { class: "sr", readonly: true, "aria-hidden": "true" });
+        area.value = value;
+        document.body.append(area);
+        area.select();
+        const ok = document.execCommand("copy");
+        area.remove();
+        if (!ok) throw new Error("copy failed");
+      }
+      toast((what || "Text") + " copied");
+    } catch (e) {
+      toast("Could not copy. Select the text and copy it manually.");
+    }
+  }
+  const copyBtn = (text, what, label) => h("button", { class: "btn quiet small", type: "button", onclick: (e) => { e.stopPropagation(); copyText(text, what); } }, label || "Copy");
+  const json = (v) => JSON.stringify(v, null, 2);
+
+  function portalLink(query) {
+    const tpl = S.status && S.status.portal_search_url;
+    if (!tpl || !query) return null;
+    return h("a", { class: "btn quiet small", href: tpl.split("{q}").join(encodeURIComponent(query)), target: "_blank", rel: "noopener noreferrer" }, "Open in portal ↗");
   }
 
-  function logDetail(item) {
-    const facts = [
-      ["Request", item.request_id], ["Client", item.client_ip_hash], ["Model", [item.provider, item.model].filter(Boolean).join(" · ")],
-      ["Prompt", item.prompt_version], ["Results", item.result_count], ["Model latency", item.llm_latency_ms ? fmtMs(item.llm_latency_ms) : null],
-      ["Total", fmtMs(item.total_latency_ms)], ["Tokens", fmtInt(item.tokens_in) + " in · " + fmtInt(item.tokens_out) + " out"],
-      ["Estimated cost", item.est_cost_usd ? fmtUsd(item.est_cost_usd) : null], ["Error", item.error_class], ["Stopped by", item.blocked_reason],
-      ["Answered from cache", item.cache_hit ? "yes, no model call" : null], ["Facet counting", item.facet_latency_ms ? fmtMs(item.facet_latency_ms) : null],
-    ].filter(([, v]) => v != null && v !== "");
-    const blocks = [];
-    if (item.error_detail) blocks.push(h("h3", {}, "What went wrong"), h("pre", {}, item.error_detail));
-    if (item.refine) blocks.push(h("h3", {}, "Refinements"), h("pre", {}, JSON.stringify(item.refine, null, 2)));
-    if (item.generated_filter) blocks.push(h("h3", {}, "Understood as"), h("pre", {}, JSON.stringify(item.generated_filter, null, 2)));
-    if (item.validation_errors && item.validation_errors.length) blocks.push(h("h3", {}, "Rejected because"), h("pre", {}, item.validation_errors.join("\n")));
-    if (item.raw_llm_output) blocks.push(h("h3", {}, "Model output"), h("pre", {}, item.raw_llm_output));
-    return h("div", {},
-      h("dl", { class: "kv" }, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", { class: k === "Request" || k === "Client" ? "mono" : null }, String(v))))),
-      blocks,
-      item.client_ip_hash ? h("button", { class: "btn small", type: "button", onclick: () => blockClient(item.client_ip_hash) }, "Block this client…") : null);
+  function testCase(item) {
+    return json({ query: item.query_text, prompt_version: item.prompt_version, expected_filter: item.generated_filter || null,
+      result_count: item.result_count, outcome: item.fallback || "none", request_id: item.request_id });
   }
+
+  // ---- Export (the rows loaded so far, as shown) ----
+  const EXPORT_COLUMNS = ["timestamp", "request_id", "query_text", "fallback", "blocked_reason", "result_count", "cache_hit",
+    "prompt_version", "model", "tokens_in", "tokens_out", "est_cost_usd", "llm_latency_ms", "total_latency_ms", "client_ip_hash",
+    "error_class", "relaxed", "generated_filter"];
+  function csvCell(v) {
+    if (v == null) return "";
+    let text = typeof v === "object" ? JSON.stringify(v) : String(v);
+    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; // keep spreadsheets from running it as a formula
+    return /[",\n\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  }
+  function download(name, type, text) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = h("a", { href: url, download: name, hidden: true });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function exportLogs(kind) {
+    const items = logsState.items;
+    if (!items.length) { toast("Nothing to export"); return; }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    if (kind === "json") download("si-logs-" + stamp + ".json", "application/json", json(items));
+    else download("si-logs-" + stamp + ".csv", "text/csv", [EXPORT_COLUMNS.join(",")].concat(items.map((it) => EXPORT_COLUMNS.map((c) => csvCell(it[c])).join(","))).join("\r\n"));
+    toast("Exported " + items.length + (items.length === 1 ? " request" : " requests"));
+  }
+
+  // ---- Row ----
+  function logRow(item, index) {
+    const [dot, label] = outcomeOf(item);
+    const row = h("tr", { class: "row", tabindex: "0", "data-index": String(index) },
+      h("td", { class: "num faint when" }, when(item.timestamp)),
+      h("td", {}, h("span", { class: "outcome" }, h("span", { class: "dot " + dot }), label)),
+      h("td", { class: "q" }, item.query_text || "–",
+        item.cache_hit ? h("span", { class: "badge" }, "cache") : null),
+      h("td", { class: "r num" }, item.fallback && item.fallback !== "no_results" ? "–" : fmtInt(item.result_count)),
+      h("td", { class: "r num" }, fmtMs(item.total_latency_ms)),
+      h("td", { class: "mono faint" }, (item.client_ip_hash || "").slice(0, 8)));
+    row.addEventListener("click", () => openDrawer(index));
+    row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDrawer(index); } });
+    return row;
+  }
+
+  // ---- Drawer ----
+  let drawer = null;
+  function closeDrawer() {
+    if (!drawer) return;
+    const index = drawer.index;
+    drawer.el.remove();
+    drawer = null;
+    document.querySelectorAll("tr.row[aria-selected='true']").forEach((r) => r.removeAttribute("aria-selected"));
+    const row = document.querySelector("tr.row[data-index='" + index + "']");
+    if (row) row.focus();
+  }
+
+  function section(title, actions, ...content) {
+    return h("section", { class: "dsec" }, h("div", { class: "dsec-head" }, h("h3", {}, title), h("div", { class: "actions" }, actions)), content);
+  }
+
+  function drawerBody(item) {
+    const facts = [
+      ["Time", when(item.timestamp)], ["Results", item.result_count], ["Prompt", item.prompt_version],
+      ["Model", [item.provider, item.model].filter(Boolean).join(" · ")],
+      ["Model latency", item.llm_latency_ms ? fmtMs(item.llm_latency_ms) : null], ["Total", fmtMs(item.total_latency_ms)],
+      ["Tokens", fmtInt(item.tokens_in) + " in · " + fmtInt(item.tokens_out) + " out"],
+      ["Estimated cost", item.est_cost_usd ? fmtUsd(item.est_cost_usd) : null], ["Error", item.error_class],
+      ["Stopped by", item.blocked_reason], ["Answered from cache", item.cache_hit ? "yes, no model call" : null],
+      ["Facet counting", item.facet_latency_ms ? fmtMs(item.facet_latency_ms) : null],
+    ].filter(([, v]) => v != null && v !== "");
+    const out = [
+      section("Query", [copyBtn(item.query_text, "Query"), portalLink(item.query_text), copyBtn(testCase(item), "Test case", "Copy as test case")],
+        h("p", { class: "query-text" }, item.query_text || "–")),
+      h("dl", { class: "kv" }, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, String(v))))),
+    ];
+    if (item.relaxed && item.relaxed.length) out.push(section("Ignored (no matching records)", null, h("p", {}, item.relaxed.join(", "))));
+    if (item.suggestions && item.suggestions.length) out.push(section("Suggested to the user", null,
+      h("ul", { class: "plain" }, item.suggestions.map((sg) => h("li", {}, sg.term + " instead of " + sg.replaces + " · " + fmtInt(sg.count) + " records")))));
+    if (item.error_detail) out.push(section("What went wrong", [copyBtn(item.error_detail, "Error")], h("pre", {}, item.error_detail)));
+    if (item.generated_filter) out.push(section("Understood as", [copyBtn(json(item.generated_filter), "Filter")], h("pre", {}, json(item.generated_filter))));
+    if (item.validation_errors && item.validation_errors.length) out.push(section("Rejected because", null, h("pre", {}, item.validation_errors.join("\n"))));
+    if (item.raw_llm_output) out.push(section("Model output", [copyBtn(item.raw_llm_output, "Model output")], h("pre", {}, item.raw_llm_output)));
+    if (item.refine) out.push(section("Refinements", null, h("pre", {}, json(item.refine))));
+    out.push(section("Identifiers", null, h("dl", { class: "kv one" },
+      h("div", {}, h("dt", {}, "Request"), h("dd", { class: "mono copyable" }, item.request_id || "–", item.request_id ? copyBtn(item.request_id, "Request id") : null)),
+      item.client_ip_hash ? h("div", {}, h("dt", {}, "Client"), h("dd", { class: "mono copyable" }, item.client_ip_hash, copyBtn(item.client_ip_hash, "Client hash"))) : null)));
+    if (item.client_ip_hash) out.push(h("div", { class: "actions" },
+      h("button", { class: "btn quiet small", type: "button", onclick: () => { logsState.client = item.client_ip_hash; closeDrawer(); renderView(); } }, "Show this client’s requests"),
+      h("button", { class: "btn small", type: "button", onclick: () => blockClient(item.client_ip_hash) }, "Block this client…")));
+    return out;
+  }
+
+  function openDrawer(index) {
+    const item = logsState.items[index];
+    if (!item) return;
+    if (drawer) drawer.el.remove();
+    document.querySelectorAll("tr.row[aria-selected='true']").forEach((r) => r.removeAttribute("aria-selected"));
+    const row = document.querySelector("tr.row[data-index='" + index + "']");
+    if (row) { row.setAttribute("aria-selected", "true"); row.scrollIntoView({ block: "nearest" }); }
+    const [dot, label] = outcomeOf(item);
+    const prev = h("button", { class: "btn quiet small", type: "button", disabled: index <= 0, onclick: () => openDrawer(index - 1), title: "Previous (k)" }, "↑");
+    const next = h("button", { class: "btn quiet small", type: "button", disabled: index >= logsState.items.length - 1, onclick: () => openDrawer(index + 1), title: "Next (j)" }, "↓");
+    const el = h("aside", { class: "drawer", role: "dialog", "aria-label": "Request details", tabindex: "-1" },
+      h("header", { class: "drawer-head" },
+        h("span", { class: "outcome" }, h("span", { class: "dot " + dot }), label),
+        h("span", { class: "faint num" }, (index + 1) + " of " + logsState.items.length),
+        h("div", { class: "spacer" }), prev, next,
+        h("button", { class: "btn quiet small", type: "button", onclick: closeDrawer, title: "Close (Esc)" }, "Close")),
+      h("div", { class: "drawer-body" }, drawerBody(item)),
+      h("footer", { class: "drawer-foot faint" }, "j / k next and previous · c copy query · Esc close"));
+    document.body.append(el);
+    drawer = { el, index };
+    el.focus();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (!drawer || document.querySelector("dialog[open]")) return;
+    if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const item = logsState.items[drawer.index];
+    if (e.key === "Escape") { e.preventDefault(); closeDrawer(); }
+    else if ((e.key === "j" || e.key === "ArrowDown") && drawer.index < logsState.items.length - 1) { e.preventDefault(); openDrawer(drawer.index + 1); }
+    else if ((e.key === "k" || e.key === "ArrowUp") && drawer.index > 0) { e.preventDefault(); openDrawer(drawer.index - 1); }
+    else if (e.key === "c" && item) { e.preventDefault(); copyText(item.query_text, "Query"); }
+  });
 
   async function blockClient(hash) {
     const v = await ask({ title: "Block this client?", body: "They will get normal full-text search only.", confirm: "Block", fields: [
@@ -525,30 +651,92 @@
     return api("/blocklist", { method: "POST", body });
   }
 
+  // datetime-local values are local time; the API wants UTC.
+  const toUtc = (local) => (local ? new Date(local).toISOString() : "");
+  const logQuery = (extra) => {
+    const f = logsState;
+    return Object.assign({ fallback: f.fallback, q: f.q, prompt_version: f.prompt, client_ip_hash: f.client,
+      zero_results: f.zero, cache_hit: f.cache, since: toUtc(f.since), until: toUtc(f.until) }, extra);
+  };
+
+  // Polling never rebuilds the list under the reader: it only offers to show newer requests.
+  async function checkNewLogs() {
+    const pillEl = document.getElementById("new-logs");
+    if (!pillEl || !logsState.items.length) return;
+    try {
+      const data = await api("/logs", { query: logQuery({ limit: 1 }) });
+      const top = data.items[0];
+      pillEl.hidden = !top || top.request_id === logsState.items[0].request_id;
+    } catch (e) { /* the next poll will retry */ }
+  }
+
   async function viewLogs(root, stale) {
+    if (drawer) closeDrawer();
     const body = h("tbody");
     const more = h("button", { class: "btn quiet", type: "button", hidden: true }, "Load more");
+    const count = h("span", { class: "sub num" });
     const empty = h("p", { class: "empty", hidden: true }, "No natural-language searches match. Only requests to POST /search/nl are logged.");
+    let seq = 0;
     const load = async (reset) => {
-      if (reset) { logsState.items = []; logsState.cursor = null; body.replaceChildren(); }
-      const data = await api("/logs", { query: { fallback: logsState.fallback, q: logsState.q, cursor: logsState.cursor, limit: 25 } });
-      if (stale()) return;
+      const mine = ++seq; // a newer load (e.g. another filter change) supersedes this one
+      const data = await api("/logs", { query: logQuery({ cursor: reset ? null : logsState.cursor, limit: 50 }) });
+      if (stale() || mine !== seq) return;
+      if (reset) { if (drawer) closeDrawer(); logsState.items = []; body.replaceChildren(); }
+      const start = logsState.items.length;
       logsState.cursor = data.next_cursor;
-      data.items.forEach((item) => body.append(...logRow(item)));
       logsState.items = logsState.items.concat(data.items);
+      data.items.forEach((item, i) => body.append(logRow(item, start + i)));
       more.hidden = !data.next_cursor;
       empty.hidden = logsState.items.length > 0;
+      const n = logsState.items.length;
+      count.textContent = n ? fmtInt(n) + (data.next_cursor ? "+" : "") + (n === 1 && !data.next_cursor ? " request" : " requests") : "";
+      newer.hidden = true;
+      const known = new Set(Array.from(prompt.options).map((o) => o.value));
+      logsState.items.forEach((it) => {
+        if (it.prompt_version && !known.has(it.prompt_version)) { known.add(it.prompt_version); prompt.append(h("option", { value: it.prompt_version }, it.prompt_version)); }
+      });
     };
-    const select = h("select", { "aria-label": "Outcome" }, [["", "All outcomes"], ["none", "Understood"], ...Object.entries(OUTCOMES).filter(([k]) => k !== "none")].map(([v, l]) => h("option", { value: v, selected: v === logsState.fallback }, l)));
-    const search = h("input", { type: "search", placeholder: "Search queries", "aria-label": "Search queries", value: logsState.q, maxlength: 200 });
-    const form = h("form", { class: "field-row", onsubmit: async (e) => { e.preventDefault(); logsState.fallback = select.value; logsState.q = search.value.trim(); try { await load(true); } catch (err) { toast(err.message); } } },
-      h("span", { class: "sel" }, select), search, h("button", { class: "btn", type: "submit" }, "Apply"));
+    const newer = h("button", { id: "new-logs", class: "btn small", type: "button", hidden: true, onclick: () => { if (drawer) closeDrawer(); load(true).catch((err) => toast(err.message)); } }, "New requests · Show");
+
+    const opt = (pairs, current) => pairs.map(([v, l]) => h("option", { value: v, selected: v === (current || "") }, l));
+    const outcome = h("select", { "aria-label": "Outcome" }, opt([["", "All outcomes"], ["none", "Understood"], ...Object.entries(OUTCOMES).filter(([k]) => k !== "none")], logsState.fallback));
+    const search = h("input", { type: "search", placeholder: "Search query text", "aria-label": "Search query text", value: logsState.q, maxlength: 200 });
+    const current = S.status && S.status.prompt_version;
+    const versions = Array.from(new Set([current, logsState.prompt, ...logsState.items.map((i) => i.prompt_version)].filter(Boolean))).sort().reverse();
+    const prompt = h("select", { "aria-label": "Prompt version" }, opt([["", "All prompts"], ...versions.map((v) => [v, v === current ? v + " (current)" : v])], logsState.prompt));
+    const zero = h("select", { "aria-label": "Results" }, opt([["", "Any results"], ["true", "Zero results"], ["false", "Some results"]], logsState.zero));
+    const cache = h("select", { "aria-label": "Cache" }, opt([["", "Cached or not"], ["true", "From cache"], ["false", "Model call"]], logsState.cache));
+    const since = h("input", { type: "datetime-local", "aria-label": "From", value: logsState.since });
+    const until = h("input", { type: "datetime-local", "aria-label": "To", value: logsState.until });
+    const client = h("input", { type: "search", placeholder: "Client hash", "aria-label": "Client hash", value: logsState.client, pattern: "[0-9a-f]{32}", maxlength: 32, spellcheck: "false", class: "mono" });
+
+    const apply = async () => {
+      if (!client.reportValidity()) return;
+      Object.assign(logsState, { fallback: outcome.value, q: search.value.trim(), prompt: prompt.value, zero: zero.value, cache: cache.value,
+        since: since.value, until: until.value, client: client.value.trim().toLowerCase() });
+      try { await load(true); } catch (err) { toast(err.message); }
+    };
+    const reset = () => {
+      Object.assign(logsState, { fallback: "", q: "", prompt: "", zero: "", cache: "", since: "", until: "", client: "" });
+      renderView();
+    };
+    const form = h("form", { class: "filters", onsubmit: (e) => { e.preventDefault(); apply(); } },
+      h("div", { class: "field-row" }, search, h("button", { class: "btn", type: "submit" }, "Apply"), h("button", { class: "btn quiet", type: "button", onclick: reset }, "Reset")),
+      h("div", { class: "field-row compact" },
+        h("span", { class: "sel" }, outcome), h("span", { class: "sel" }, prompt), h("span", { class: "sel" }, zero), h("span", { class: "sel" }, cache),
+        h("label", {}, "From", since), h("label", {}, "To", until), client));
+    [outcome, prompt, zero, cache].forEach((el) => el.addEventListener("change", apply));
     more.addEventListener("click", async () => { try { await load(false); } catch (err) { toast(err.message); } });
+
     root.replaceChildren(
       h("div", { class: "card" },
-        h("div", { class: "card-head" }, h("h2", {}, "Requests")), form,
-        h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-          h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, "Outcome"), h("th", {}, "Query"), h("th", { class: "r" }, "Latency"), h("th", { class: "r" }, "Tokens"), h("th", {}, "Client"))), body)),
+        h("div", { class: "card-head" }, h("div", { class: "row-gap" }, h("h2", {}, "Requests"), count, newer),
+          h("div", { class: "actions" },
+            h("button", { class: "btn quiet small", type: "button", onclick: () => exportLogs("csv") }, "Export CSV"),
+            h("button", { class: "btn quiet small", type: "button", onclick: () => exportLogs("json") }, "Export JSON"))),
+        form,
+        h("div", { class: "tbl-wrap" }, h("table", { class: "tbl logs" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, "Outcome"), h("th", {}, "Query"), h("th", { class: "r" }, "Results"), h("th", { class: "r" }, "Latency"), h("th", {}, "Client"))), body)),
         empty, h("div", { class: "actions" }, more)));
     refreshPill();
     await load(true);

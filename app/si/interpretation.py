@@ -1,5 +1,5 @@
 """Human-readable rendering of a VALIDATED filter (never raw LLM text)."""
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.si import schema_config as cfg
 from app.si import vocabulary
@@ -27,8 +27,11 @@ def _years(flt: NL2FilterRequest) -> Dict[str, str]:
     }
 
 
-def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, Any]]:
-    """Return ``[{"label", "value"}, ...]`` describing how the query was understood."""
+def render_interpretation(flt: NL2FilterRequest, ignored: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """Return ``[{"label", "value"}, ...]`` describing how the query was understood.
+
+    ``ignored`` lists subjects that were dropped because no record matches them.
+    """
     fields = cfg.fields_for(flt.collection)
     out: List[Dict[str, Any]] = []
     for clause in flt.filters:
@@ -43,10 +46,14 @@ def render_interpretation(flt: NL2FilterRequest) -> List[Dict[str, Any]]:
             out.append({"label": "Also matching topics", "value": ", ".join(clause.topics)})
         if clause.keywords:
             out.append({"label": "Also matching keywords", "value": ", ".join(clause.keywords)})
+        if clause.alternatives:
+            out.append({"label": "Also searched as", "value": ", ".join(clause.alternatives)})
     if flt.logic == "OR" and len(flt.filters) > 1:
         out.append({"label": "Match", "value": "any of the above"})
     if flt.dateRange is not None:
         out.append(_years(flt))
+    if ignored:
+        out.append({"label": "Ignored (no matching records)", "value": ", ".join(ignored)})
     if flt.sort in cfg.SORT_LABELS:
         out.append({"label": "Sorted by", "value": cfg.SORT_LABELS[flt.sort]})
     return out

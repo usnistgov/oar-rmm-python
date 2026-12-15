@@ -36,8 +36,10 @@ def _clean_value(raw: Any) -> str:
     return value
 
 
-_RELATED_KEYS = ("topics", "keywords")
+_RELATED_KEYS = ("topics", "keywords", "alternatives", "broader")
 MAX_RELATED_VALUES = 10
+MAX_ALTERNATIVES = 5
+MAX_BROADER = 3
 
 
 class FilterClause(BaseModel):
@@ -46,7 +48,10 @@ class FilterClause(BaseModel):
     Accepts either the normalised form ``{"field", "op", "value"}`` or the
     wire form emitted by the LLM: ``{"topic.tag": {"contains": "entropy"}}``.
     A ``subject`` clause may also name catalogue ``topics`` and ``keywords``
-    that mean the same thing; a record matching any of them also matches.
+    that mean the same thing, and ``alternatives`` (other names or spellings,
+    matched like the user's words); a record matching any of them also matches.
+    ``broader`` terms are never matched: they are only offered as suggestions
+    when nothing matches.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -56,6 +61,8 @@ class FilterClause(BaseModel):
     value: Union[str, List[str]]
     topics: List[str] = Field(default_factory=list)
     keywords: List[str] = Field(default_factory=list)
+    alternatives: List[str] = Field(default_factory=list)
+    broader: List[str] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -74,14 +81,15 @@ class FilterClause(BaseModel):
         op, value = next(iter(ops.items()))
         return {"field": name, "op": op, "value": value, **related}
 
-    @field_validator("topics", "keywords", mode="before")
+    @field_validator("topics", "keywords", "alternatives", "broader", mode="before")
     @classmethod
-    def _clean_related(cls, values: Any) -> List[str]:
+    def _clean_related(cls, values: Any, info: Any) -> List[str]:
         if values is None:
             return []
         if not isinstance(values, list):
             raise ValueError("must be a list of strings")
-        return [_clean_value(v) for v in values[:MAX_RELATED_VALUES]]
+        cap = {"alternatives": MAX_ALTERNATIVES, "broader": MAX_BROADER}.get(info.field_name, MAX_RELATED_VALUES)
+        return [_clean_value(v) for v in values[:cap]]
 
     @model_validator(mode="after")
     def _check_value_shape(self) -> "FilterClause":
@@ -146,6 +154,9 @@ class NL2FilterRequest(BaseModel):
     logic: Logic = "AND"
     dateRange: Optional[DateRange] = None
     sort: Optional[Sort] = None
+    # Set by our own grounding step (whatever the model sends is overwritten):
+    # names the user gave that match nothing in the catalogue, shown as "Ignored".
+    ignored: List[str] = Field(default_factory=list, max_length=MAX_RELATED_VALUES)
 
     @model_validator(mode="after")
     def _check_against_allow_list(self) -> "NL2FilterRequest":
@@ -162,8 +173,8 @@ class NL2FilterRequest(BaseModel):
                 raise ValueError("field '%s' is not allowed" % clause.field[:60])
             if clause.op not in spec.ops:
                 raise ValueError("operator '%s' is not allowed on '%s'" % (clause.op, clause.field))
-            if (clause.topics or clause.keywords) and spec.kind != "any":
-                raise ValueError("topics/keywords are not allowed on '%s'" % clause.field)
+            if (clause.topics or clause.keywords or clause.alternatives or clause.broader) and spec.kind != "any":
+                raise ValueError("topics/keywords/alternatives/broader are not allowed on '%s'" % clause.field)
             if spec.values:
                 canonical = {k.lower(): k for k in spec.values}
                 normalised = []

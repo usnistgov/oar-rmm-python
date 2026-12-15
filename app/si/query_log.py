@@ -27,6 +27,7 @@ FIELDS = (
     "llm_latency_ms", "total_latency_ms", "raw_llm_output", "validation_ok",
     "validation_errors", "generated_filter", "result_count", "fallback",
     "error_class", "blocked_reason", "error_detail", "cache_hit", "refine", "facet_latency_ms",
+    "relaxed", "suggestions",
 )
 
 
@@ -67,6 +68,8 @@ def build_doc(max_query_length: int, **fields: Any) -> Dict[str, Any]:
     doc["error_detail"] = truncate(redact(doc["error_detail"]), ERROR_DETAIL_MAX)
     doc["cache_hit"] = bool(doc["cache_hit"])
     doc["refine"] = redact_deep(doc["refine"])
+    doc["relaxed"] = redact_deep(doc["relaxed"])
+    doc["suggestions"] = redact_deep(doc["suggestions"])
     errors: List[str] = doc["validation_errors"] or []
     doc["validation_errors"] = [redact(e)[:200] for e in errors[:ERROR_MAX]]
     for counter in ("tokens_in", "tokens_out", "result_count"):

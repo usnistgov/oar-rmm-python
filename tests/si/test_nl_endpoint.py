@@ -57,14 +57,14 @@ class TestSuccess(NLEndpointCase):
         res = self.post(SPEC_QUERY)
         self.assertNotIn("raw_llm_output", res.text)
         self.assertNotIn("collection", res.json()["nl2filter"])
-        self.assertEqual(set(res.json()["nl2filter"]), {"fallback", "interpretation", "filterId"})
+        self.assertEqual(set(res.json()["nl2filter"]), {"fallback", "interpretation", "filterId", "suggestions"})
 
     def test_log_document_contents(self):
         self.post(SPEC_QUERY + " contact me at a.b@nist.gov", )
         doc = self.last_log()
         self.assertEqual(doc["provider"], "fake")
         self.assertEqual(doc["model"], "fake-1")
-        self.assertEqual(doc["prompt_version"], "nl2filter_v7")
+        self.assertEqual(doc["prompt_version"], "nl2filter_v8")
         self.assertTrue(doc["validation_ok"])
         self.assertIsNone(doc["fallback"])
         self.assertIsInstance(doc["result_count"], int)

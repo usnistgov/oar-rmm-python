@@ -110,7 +110,7 @@ class Settings(BaseSettings):
     SI_LLM_MAX_OUTPUT_TOKENS: int = 600
     SI_PRICE_IN_PER_MTOK: float = 0.15   # USD per 1M input tokens
     SI_PRICE_OUT_PER_MTOK: float = 0.60  # USD per 1M output tokens
-    SI_PROMPT_VERSION: str = "nl2filter_v7"
+    SI_PROMPT_VERSION: str = "nl2filter_v8"
 
     # Runtime limits: defaults here, overridable at runtime via /admin/limits.
     SI_RATE_LIMIT_PER_MIN: int = 10
@@ -134,6 +134,8 @@ class Settings(BaseSettings):
     SI_MONGO_URI: str = ""   # empty: reuse the main connection
     SI_DB_NAME: str = ""     # empty: use DB_NAME
     SI_TRUSTED_PROXY_HOPS: int = 0  # reverse-proxy hops allowed to set X-Forwarded-For
+    # Admin console "Open in portal" link; {q} is replaced by the URL-encoded query.
+    SI_PORTAL_SEARCH_URL: str = ""
     IP_HASH_SALT: SecretStr = SecretStr("")  # required for SI to run
 
     # --- Admin API (/admin) ----------------------------------------------
@@ -259,6 +261,7 @@ class Settings(BaseSettings):
             "oar.si.log.retention.days": "SI_LOG_RETENTION_DAYS",
             "oar.si.admin.keys": "ADMIN_KEYS",
             "oar.si.admin.allowed.cidrs": "ADMIN_ALLOWED_CIDRS",
+            "oar.si.portal.search.url": "SI_PORTAL_SEARCH_URL",
         }
         
         # Extract values from nested JSON

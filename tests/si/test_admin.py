@@ -271,6 +271,25 @@ class TestStatsAndLogs(AdminCase):
     def test_invalid_cursor(self):
         self.assertEqual(self.client.get("/admin/logs?cursor=garbage", headers=H).status_code, 400)
 
+    def test_logs_filter_by_prompt_results_and_cache(self):
+        seed(request_id="a", prompt_version="nl2filter_v8", result_count=0, cache_hit=False)
+        seed(request_id="b", prompt_version="nl2filter_v7", result_count=4, cache_hit=True)
+        get = lambda qs: [i["request_id"] for i in self.client.get("/admin/logs?" + qs, headers=H).json()["items"]]
+        self.assertEqual(get("prompt_version=nl2filter_v7"), ["b"])
+        self.assertEqual(get("zero_results=true"), ["a"])
+        self.assertEqual(get("zero_results=false"), ["b"])
+        self.assertEqual(get("cache_hit=true"), ["b"])
+        self.assertEqual(self.client.get("/admin/logs?prompt_version=$where", headers=H).status_code, 400)
+
+    def test_portal_link_only_when_well_formed(self):
+        self.assertIsNone(self.client.get("/admin/status", headers=H).json()["portal_search_url"])
+        for bad in ("javascript:alert(1)//{q}", "https://portal.example/search"):
+            self.use_settings(SI_PORTAL_SEARCH_URL=bad)
+            self.assertIsNone(self.client.get("/admin/status", headers=H).json()["portal_search_url"], bad)
+        self.use_settings(SI_PORTAL_SEARCH_URL="https://portal.example/sdp/#/search?q={q}&mode=si")
+        self.assertEqual(self.client.get("/admin/status", headers=H).json()["portal_search_url"],
+                         "https://portal.example/sdp/#/search?q={q}&mode=si")
+
     def test_logs_never_expose_raw_ip(self):
         seed()
         text = self.client.get("/admin/logs", headers=H).text

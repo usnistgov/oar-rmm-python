@@ -109,10 +109,20 @@ def build(docs: Iterable[Dict[str, Any]]) -> Vocabulary:
         topic_counts.update(seen)
         keywords.update({k for raw in doc.get("keyword") or [] for k in split_keywords(raw)})
         types.update({_strip_namespace(t) for t in doc.get("@type") or [] if isinstance(t, str)})
-        for parent in {(p.get("@id"), p.get("title")) for p in doc.get("isPartOf") or [] if isinstance(p, dict)}:
-            cid, title = _clean(parent[0]), _clean(parent[1])
-            if cid:
-                entry = collections.setdefault(cid, {"title": title or cid, "count": 0})
+        # A collection can appear under several titles across records ("CHIPS METIS Data",
+        # "CHIPS Metrology Data"); every one of them must lead to the same id.
+        counted = set()
+        for parent in doc.get("isPartOf") or []:
+            if not isinstance(parent, dict):
+                continue
+            cid, title = _clean(parent.get("@id")), _clean(parent.get("title"))
+            if not cid:
+                continue
+            entry = collections.setdefault(cid, {"title": title or cid, "titles": [], "count": 0})
+            if title and title not in entry["titles"]:
+                entry["titles"].append(title)
+            if cid not in counted:
+                counted.add(cid)
                 entry["count"] += 1
     return Vocabulary(topics=topics, topic_counts=dict(topic_counts), keywords=dict(keywords), types=dict(types),
                       collections=collections)
@@ -226,19 +236,44 @@ MAX_PROMPT_COLLECTIONS = 100
 def render_collections(vocab: Vocabulary) -> str:
     """One collection per line, largest first: ``"Title" (N records)``."""
     ranked = sorted(vocab.collections.values(), key=lambda e: (-e["count"], e["title"].lower()))
-    lines = ['"%s" (%d records)' % (e["title"], e["count"]) for e in ranked[:MAX_PROMPT_COLLECTIONS]]
+    lines = []
+    for e in ranked[:MAX_PROMPT_COLLECTIONS]:
+        others = [t for t in e.get("titles", []) if t != e["title"]]
+        also = " (also titled %s)" % ", ".join('"%s"' % t for t in others) if others else ""
+        lines.append('"%s" (%d records)%s' % (e["title"], e["count"], also))
     return "\n".join(lines) or "(none)"
 
 
+_GENERIC_COLLECTION_WORDS = frozenset("data dataset datasets collection collections science program the of and nist".split())
+
+
+def _distinctive(text: str) -> set:
+    return {t for t in tokens(text) if t not in _GENERIC_COLLECTION_WORDS and len(t) > 2}
+
+
 def collection_ids(names: List[str], vocab: Vocabulary) -> List[str]:
-    """Map collection titles (or ids) the model named to the ids the catalogue really has."""
+    """Map collection names the model gave to the ids the catalogue really has.
+
+    Exact (case-insensitive) id or title first, any of a collection's titles.
+    Otherwise a collection is chosen only if it is the ONLY one sharing a
+    distinctive word with the name ("CHIPS Metrology Data" -> the CHIPS
+    collection); ambiguous or unknown names map to nothing.
+    """
     by_key: Dict[str, str] = {}
+    words: Dict[str, set] = {}
     for cid, entry in vocab.collections.items():
         by_key.setdefault(cid.lower(), cid)
-        by_key.setdefault(entry["title"].lower(), cid)
+        for title in [entry["title"]] + entry.get("titles", []):
+            by_key.setdefault(title.lower(), cid)
+            words.setdefault(cid, set()).update(_distinctive(title))
     out: List[str] = []
     for name in names:
-        cid = by_key.get((_clean(name) or "").lower())
+        clean = (_clean(name) or "").lower()
+        cid = by_key.get(clean)
+        if cid is None:
+            wanted = _distinctive(clean)
+            hits = [c for c, w in words.items() if wanted & w]
+            cid = hits[0] if len(hits) == 1 else None
         if cid and cid not in out:
             out.append(cid)
     return out

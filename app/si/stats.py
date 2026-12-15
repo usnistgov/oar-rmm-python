@@ -89,7 +89,8 @@ def _decode_cursor(cursor: str) -> Tuple[datetime, ObjectId]:
 def query_logs(since: Optional[datetime] = None, until: Optional[datetime] = None,
                fallback: Optional[str] = None, client_ip_hash: Optional[str] = None,
                contains: Optional[str] = None, cursor: Optional[str] = None,
-               limit: int = DEFAULT_PAGE_SIZE) -> Dict[str, Any]:
+               limit: int = DEFAULT_PAGE_SIZE, prompt_version: Optional[str] = None,
+               zero_results: Optional[bool] = None, cache_hit: Optional[bool] = None) -> Dict[str, Any]:
     """Return one page of log documents, newest first, with an opaque ``next_cursor``."""
     limit = max(1, min(int(limit), MAX_PAGE_SIZE))
     clauses: List[Dict[str, Any]] = []
@@ -106,6 +107,12 @@ def query_logs(since: Optional[datetime] = None, until: Optional[datetime] = Non
         clauses.append({"client_ip_hash": client_ip_hash})
     if contains:
         clauses.append({"query_text": {"$regex": re.escape(contains), "$options": "i"}})
+    if prompt_version:
+        clauses.append({"prompt_version": prompt_version})
+    if zero_results is not None:
+        clauses.append({"result_count": 0} if zero_results else {"result_count": {"$gt": 0}})
+    if cache_hit is not None:
+        clauses.append({"cache_hit": cache_hit})
     if cursor:
         ts, oid = _decode_cursor(cursor)
         clauses.append({"$or": [{"timestamp": {"$lt": ts}}, {"timestamp": ts, "_id": {"$lt": oid}}]})

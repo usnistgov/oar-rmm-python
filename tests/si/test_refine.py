@@ -73,7 +73,7 @@ class TestTranslationCache(RefineCase):
     def test_damaged_entry_is_ignored(self):
         self.data()
         self.db[store.CACHE].update_many({}, {"$set": {"filter": {"collection": "records", "filters": [{"x": 1}]}}})
-        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v7"))
+        self.assertIsNone(cache.get(ENTROPY, "nl2filter_v8"))
         self.data()
         self.assertEqual(len(self.provider.calls), 2)
 
@@ -235,12 +235,12 @@ class TestFallbackKeepsRefine(RefineCase):
         self.assertEqual(self.ids(data), ["e1", "e4"])
 
     def test_sentence_sort_survives_a_no_results_fallback(self):
-        data = self.data("most recent datasets about zzzz")
+        data = self.data("most recent about zzzz")
         self.assertEqual(data["nl2filter"]["fallback"], "no_results")
         self.assertEqual(self.titles(data), ["Entropy toolkit", "Entropy of alloys", "Alloy hardness"])
-        data = self.data("oldest datasets about zzzz")
+        data = self.data("oldest about zzzz")
         self.assertEqual(self.titles(data), ["Alloy hardness", "Entropy of alloys", "Entropy toolkit"])
-        data = self.data("oldest datasets about zzzz", refine={"sort": "newest"})  # refine wins
+        data = self.data("oldest about zzzz", refine={"sort": "newest"})  # refine wins
         self.assertEqual(self.titles(data)[0], "Entropy toolkit")
 
     def test_fallback_has_facets(self):
